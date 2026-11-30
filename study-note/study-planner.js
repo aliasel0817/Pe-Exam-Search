@@ -38,10 +38,10 @@ function initUi(){
  <div class="planner-toolbar"><select id="plannerSelect" aria-label="학습계획 선택"></select><input id="plannerDate" type="date" aria-label="학습일 선택"><button type="button" id="plannerToday" class="btn">오늘</button><button type="button" id="plannerManage" class="btn" title="새 계획 등록, 작성 양식 다운로드, 회독별 진도 백업 및 복원" aria-controls="plannerManagement" aria-expanded="false">계획 추가 · 진도 관리</button></div>
  <div id="plannerStats" class="planner-stats"></div>
   <p id="plannerSyncStatus" class="planner-sync-state" role="status" aria-live="polite">학습계획은 아직 이 기기에만 저장됩니다.</p>
- <button type="button" id="plannerFirstSyncAction" class="btn" hidden>기기별 최초 통합 · 클라우드 계획 내려받기</button>
+ <button type="button" id="plannerFirstSyncAction" class="btn" hidden>기존 기록·충돌 통합 관리</button>
  <details id="plannerManagement" class="planner-manager">
   <summary>학습계획 추가 · 진도 백업/복원 사용 안내</summary>
-  <p id="plannerStorageExplanation" class="planner-local-info">현재 운영 서비스에서는 학습계획·회독별 진도가 기기별로 보관됩니다. 신뢰기기 사이의 공유는 전체 백업과 최초 통합 승인, 서버 응답 검증을 마친 후에만 가능합니다. 오프라인에서 작성한 미전송 기록은 기기에 남으며, JSON 백업은 동기화와 별개의 안전장치입니다.</p>
+  <p id="plannerStorageExplanation" class="planner-local-info">신규 계획은 신뢰기기에서 자동 공유되며, 기존 기록의 병합·충돌은 전체 백업 및 최초 통합 승인 후 처리합니다. 오프라인에서 작성한 미전송 기록은 기기에 남으며, JSON 백업은 동기화와 별개의 안전장치입니다.</p>
   <p class="planner-help">위의 <strong>계획 추가 · 진도 관리</strong> 버튼으로 이 영역을 여닫습니다. ① 신규 토픽 5회 편입 · ② 새 계획 자동 생성 · ③ CSV/JSON 등록 · ④ 진도 JSON 백업 · ⑤ 진도 복원 · ⑥ 최초 전체 백업·기기 간 통합을 각각 구분합니다. 일반 학습정보의 암기/미암기와 회독별 완료/다시보기 기록은 서로 다른 데이터입니다. MASTER 원문은 수정하지 않습니다.</p>
 
   <section class="planner-manage-section" aria-labelledby="plannerExtendTitle">
@@ -157,7 +157,7 @@ function initUi(){
    const knownIds=new Set((typeof allTopics!=='undefined'?allTopics:[]).map(t=>t.topicId));
    const missing=[...new Set(imported.days.flatMap(d=>d.ids))].filter(id=>knownIds.size&&!knownIds.has(id));
    if(missing.length)throw Error('MASTER에 없는 통합ID '+missing.length+'개: '+missing.slice(0,8).join(', '));
-   await (window.PEPlannerSyncClient?window.PEPlannerSyncClient.queuePlan(db,imported):put(PLAN,imported));
+   await (window.PEPlannerSyncClient?window.PEPlannerSyncClient.queuePlan(db,imported,undefined,{shareNew:true}):put(PLAN,imported));
    plans.push(imported);active=imported.id;page=1;group='all';
    localStorage.setItem(PREF,active);dayKey=imported.days[0].date;await render();
    $('plannerNotice').textContent='새 학습계획 "'+imported.name+'" 등록 완료: '+imported.entries+'건. 기존 계획·MASTER·학습기록은 변경하지 않았습니다.';
@@ -251,10 +251,10 @@ function initUi(){
      if(pending.masterSignature!==plannerMasterSignature(plannerMasterTopics()))throw Error('MASTER가 변경되었습니다. 다시 미리보기하세요.');
      if(plans.some(p=>p.id===pending.plan.id))throw Error('계획 ID 충돌입니다. 다시 미리보기하세요.');
      if(!window.confirm('새 계획 "'+pending.plan.name+'"을 별도 저장할까요? 기존 계획·진도는 그대로 유지됩니다.'))return;
-     await (window.PEPlannerSyncClient?window.PEPlannerSyncClient.queuePlan(db,pending.plan):put(PLAN,pending.plan));
+     await (window.PEPlannerSyncClient?window.PEPlannerSyncClient.queuePlan(db,pending.plan,undefined,{shareNew:true}):put(PLAN,pending.plan));
      plans.push(pending.plan);active=pending.plan.id;dayKey=pending.plan.days[0].date;page=1;group='all';
      localStorage.setItem(PREF,active);invalidateNewPlan();await render();
-     $('plannerNotice').textContent='새 계획 저장 완료: '+pending.plan.entries+'건. 서버 공유 전에는 이 기기의 JSON 백업을 보관하세요.';
+     $('plannerNotice').textContent='새 계획 저장 완료: '+pending.plan.entries+'건. 신뢰기기 연결 시 자동 공유하며, 서버 확인 전에는 이 기기의 JSON 백업을 보관하세요.';
    }catch(error){invalidateNewPlan();$('plannerNotice').textContent='새 계획 저장 실패: '+error.message}
  };
 }
@@ -635,11 +635,11 @@ async function plannerSyncStatus(){
   const s=await client.status(db);
   if(firstSyncAction)firstSyncAction.hidden=!(s.enabled&&s.migration!=='ready');
   if(window.PEPlannerSyncUX){window.PEPlannerSyncUX.publish({backend:s,plannerResult:plannerLastResult});return;}
-  const prefix=!s.enabled?'서버 연동 준비 중 · 이 기기에 보관':s.migration!=='ready'?'첫 통합 전에 기기별 백업·확인이 필요합니다':s.conflicts?'충돌 '+s.conflicts+'건 · 확인 필요':s.pending?'미전송 '+s.pending+'건 · 기기에 보관':plannerLastResult?.state==='error'?'학습계획·회독 진도 동기화 실패 · 기록 보존':'서버 동기화 준비됨';
+  const prefix=!s.enabled?'서버 연동 준비 중 · 이 기기에 보관':s.migration!=='ready'?(plannerLastResult?.sharedResult?.state==='checked'?'신규 계획 자동 공유 확인 · 기존 기록 통합 별도':'신규 계획 자동 공유 확인 중 또는 보류 · 기존 기록 보존'):s.conflicts?'충돌 '+s.conflicts+'건 · 확인 필요':s.pending?'미전송 '+s.pending+'건 · 기기에 보관':plannerLastResult?.state==='error'?'학습계획·회독 진도 동기화 실패 · 기록 보존':'서버 동기화 준비됨';
   label.textContent=prefix+(s.pending?' · 미전송 '+s.pending+'건':'')+(s.lastSuccess?' · 마지막 동기화 '+s.lastSuccess.slice(0,16).replace('T',' '):'');
  }catch(err){label.textContent='학습계획 동기화 상태 확인 실패 · 현재 기기 기록은 보존됩니다.';}
 }
-async function plannerSync(){
+async function plannerSync(options={}){
  if(!loaded)await load();
  const client=window.PEPlannerSyncClient;if(!client)return {state:'disabled'};
  if(!client.testEnabled()&&(!client.productionEnabled()||window.PE_PLANNER_SYNC_PRODUCTION_API_URL!==getApiUrl())){
@@ -647,7 +647,9 @@ async function plannerSync(){
  }
  if(client.enabled())loadStage5FirstMigrationAddon();
  try{
-  const result=await client.sync(db);plannerLastResult=result;return result;
+  const result=await client.sync(db,undefined,{autoShare:options.autoShare===true,onShared:async sharedResult=>{
+   plannerLastResult={state:'syncing',sharedResult};await reloadLocalPlans();await render();
+  }});plannerLastResult=result;return result;
  }catch(error){
   plannerLastResult={state:'error'};throw error;
  }finally{
@@ -750,14 +752,14 @@ function loadStage6UxAddon(){
  };
  if(window.PEPlannerSyncUX){ready().catch(console.error);return;}
  const ui=document.createElement('script');
- ui.src='./study-planner-sync-ux.js?v=20261127-learning-sync-v2';
+ ui.src='./study-planner-sync-ux.js?v=20261130-auto-share-v1';
  ui.async=true;ui.onload=()=>ready().catch(console.error);
  ui.onerror=()=>console.warn('Stage6 status UX unavailable; existing local study planner remains usable.');
  document.head.appendChild(ui);
 }
 function loadSyntheticSyncAddon(){
  if(window.PEPlannerSyncClient){loadStage6UxAddon();loadStage5FirstMigrationAddon();plannerSyncStatus().catch(console.error);return;}
- const script=document.createElement('script');script.src='./study-planner-sync.js?v=20261127-learning-sync-v2';
+ const script=document.createElement('script');script.src='./study-planner-sync.js?v=20261130-auto-share-v1';
  script.async=true;
  script.onload=()=>{loadStage6UxAddon();loadStage5FirstMigrationAddon();plannerSyncStatus().catch(console.error);};
  script.onerror=()=>console.warn('Planner sync addon unavailable; existing local study planner remains usable.');
