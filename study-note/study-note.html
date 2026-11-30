@@ -4877,7 +4877,7 @@ let learningStateMap = new Map();
 let learningSyncReady = false, learningSyncTimer = null, learningSyncRun = null, learningSyncAgain = false;
 let learningSyncPhase = '', learningSyncLastSuccess = '', learningSyncLastAttempt = 0;
 let favoriteSyncPhase = '서버 확인 전', favoriteSyncLastSuccess = '', favoriteSyncLastResult = null;
-let plannerSyncRun = null, plannerSyncAgain = false, plannerSyncSummary = '계획·회독 진도 확인 대기';
+let plannerSyncRun = null, plannerSyncAgain = false, plannerSyncTimer = null, plannerSyncSummary = '계획·회독 진도 확인 대기';
 let memoRenderedTopicId = '', memoRenderedValue = '';
 let recallMode = false;
 let learningView = 'plan';
@@ -7351,6 +7351,7 @@ function openLearningDashboard() {
   renderLearningDashboard();
   els.learningModal.classList.remove('hidden');
   renderLearningSyncStatus();
+  launchPlannerSync();
   if(learningSyncReady)syncLearningStates({manual:false,reason:'학습 화면 열기'}).catch(console.error);
 }
 
@@ -7661,13 +7662,23 @@ async function recordFavoriteReceipt(result){
   }
   await refreshLearningLocal();
 }
-function launchPlannerSync(){
-  if(!window.StudyPlanner||window.PEPlannerSyncClient?.testEnabled?.())return;
-  if(plannerSyncRun){plannerSyncAgain=true;return;}
+function schedulePlannerAutoSync(delay=900){
+  if(!navigator.onLine)return;
+  if(plannerSyncTimer)clearTimeout(plannerSyncTimer);
+  plannerSyncTimer=setTimeout(()=>{plannerSyncTimer=null;launchPlannerSync();},delay);
+}
+function launchPlannerSync(queueAgain=true){
+  if(!window.StudyPlanner||!navigator.onLine)return;
+  if(window.PEPlannerSyncClient?.testEnabled?.()&&window.PE_PLANNER_AUTO_SHARE_TEST_ENABLED!==true)return;
+  if(plannerSyncTimer){clearTimeout(plannerSyncTimer);plannerSyncTimer=null;}
+  if(plannerSyncRun){if(queueAgain)plannerSyncAgain=true;return plannerSyncRun;}
   plannerSyncSummary='계획·회독 진도 확인 중';
-  plannerSyncRun=Promise.resolve().then(()=>StudyPlanner.sync()).then(result=>{
+  plannerSyncRun=Promise.resolve().then(async()=>{
+    if(!await ensureActiveSecuritySession({openModal:false}))return {state:'auth-required'};
+    return StudyPlanner.sync({autoShare:true});
+  }).then(result=>{
     plannerSyncSummary=({synced:'계획·회독 진도 완료',partial:'계획·회독 진도 일부 보류',
-      'migration-required':'계획·진도 최초 통합 필요',disabled:'계획·진도 서버 연결 확인 필요',
+      'migration-required':result?.sharedResult?.state==='checked'?'신규 계획 자동 공유 확인 · 기존 기록 통합 별도':result?.sharedResult?.state==='partial'?'신규 계획 일부 보류 · 재시도 필요':'기존 기록 통합 확인 필요','auth-required':'계획·진도 신뢰기기 인증 필요',disabled:'계획·진도 서버 연결 확인 필요',
       offline:'계획·진도 오프라인'})[result?.state]||'계획·진도 확인 필요';
     return result;
   }).catch(error=>{
@@ -7678,8 +7689,11 @@ function launchPlannerSync(){
     renderLearningSyncStatus();
     if(plannerSyncAgain){plannerSyncAgain=false;launchPlannerSync();}
   });
+  return plannerSyncRun;
 }
 function scheduleLearningAutoSync(reason='자동 확인',delay=900){
+  // Plan discovery is independent of the general/favorite sync lock.
+  schedulePlannerAutoSync(delay);
   if(!learningSyncReady)return;
   if(!navigator.onLine){setLearningSyncPhase('오프라인 · 변경 내용은 기기에 보관');return;}
   if(learningSyncRun){
@@ -7696,6 +7710,7 @@ function scheduleLearningAutoSync(reason='자동 확인',delay=900){
 }
 async function syncLearningStates(options={}){
   const manual=options.manual!==false,favoriteOnly=options.favoriteOnly===true;
+  if(!favoriteOnly)launchPlannerSync(false);
   if(learningSyncRun){
     if(favoriteOnly||options.reason==='학습 화면 열기')learningSyncAgain=true;
     return learningSyncRun;
@@ -7760,7 +7775,6 @@ async function syncLearningStates(options={}){
       }
       const favText=favorite.state==='synced'?'즐겨찾기 동기화 완료':favorite.state==='partial'?'즐겨찾기 일부 보류 · 비교 확인':'즐겨찾기 동기화 실패 · '+(favorite.message||'서버 확인 필요');
       const base=favoriteOnly?favText:general.state==='synced'?'일반 학습정보 동기화 완료':general.state==='partial'?'일반 학습정보 부분 동기화 · 보류 기록 확인':'일반 학습정보 동기화 실패 · '+(general.message||'서버 확인 필요');
-      if(!favoriteOnly)launchPlannerSync();
       setLearningSyncPhase(base);
       if(manual)showToast(favoriteOnly?favText:favText+' · '+base);
       return {state:favoriteOnly?favorite.state:general.state,general,favorite,planner:{state:plannerSyncRun?'pending':'not-run'}};
@@ -15907,8 +15921,8 @@ if (typeof M6_DEV_ENABLED !== 'undefined' && M6_DEV_ENABLED) {
 </script>
 <script src="./tts/natural-tts.js?v=e7338b33"></script>
 <script src="./learning-sync-v2.js?v=20261127-favorite-priority"></script>
-<script src="./study-planner-sync.js?v=20261127-learning-sync-v2"></script>
-<script src="./study-planner.js?v=20261127-learning-sync-v2"></script>
+<script src="./study-planner-sync.js?v=20261130-auto-share-v1"></script>
+<script src="./study-planner.js?v=20261130-auto-share-v1"></script>
 <script src="./personal-note-cloud.js"></script>
 <script src="./personal-note.js"></script>
 <script src="./text-highlight-core.js?v=20261126-1"></script>
