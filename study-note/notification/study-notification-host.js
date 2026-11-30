@@ -150,7 +150,7 @@
     isPlanCurrent:(target,p)=>target===owner&&current(p),
     loadTopic:(target,tid)=>target===owner?deps.reader.loadTopic(owner,tid):null,
     isTopicEligible:(target,tid)=>target===owner&&deps.reader.isTopicEligible(owner,tid)===true,
-    sendSelf:(target,message,deadline,guard)=>provider.sendSelf(target,message,deadline,guard)});
+    sendSelf:(target,message,deadline,guard,topicId)=>provider.sendSelf(target,message,deadline,guard,topicId)});
   }
   return Object.freeze({dispatch,tick});
  }

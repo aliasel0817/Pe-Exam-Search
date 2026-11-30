@@ -9,7 +9,7 @@ assert.equal(core.slotAt(end,5).inWindow,false);
 assert.deepEqual(settings.fields,['concept','keywords']);assert.equal(settings.maxTopicsPerSlot,2);
 const source={topicId:'T9999',topicName:'Synthetic selection',concept:'concept-only',keywords:'keyword-only',technicalComponents:'tech-only'};
 const defaultBody=core.prepareTopic(source,settings).body;
-assert(defaultBody.includes('concept-only')&&defaultBody.includes('keyword-only')&&!defaultBody.includes('tech-only'));
+assert(defaultBody.includes('토픽: Synthetic selection')&&defaultBody.includes('concept-only')&&defaultBody.includes('keyword-only')&&!defaultBody.includes('tech-only'));
 assert(core.prepareTopic(source,{...settings,fields:['technicalComponents']}).body.includes('tech-only'));
 assert(core.isOperatingSchedule(settings));assert(!core.isOperatingSchedule({...settings,intervalMinutes:10}));
 assert(!core.isOperatingSchedule({...settings,maxTopicsPerSlot:5}));assert(!core.isOperatingSchedule({...settings,maxMessagesPerSlot:21}));
@@ -18,10 +18,10 @@ function store(){const m=new Map();return {m,exclusive:f=>f({get:k=>m.has(k)?cop
 function fixture(ids,overrides={}){
  const plan={id,rounds:3,verified:true,activeRevision:1,activeHash:'a'.repeat(64),days:[{date,round:1,ids}]};
  const topics=new Map(ids.map(tid=>[tid,{topicId:tid,topicName:'Synthetic',concept:'C',keywords:'K',technicalComponents:'T',...overrides[tid]}]));
- const s=store(),sent=[];let now=start;
- const deps={now:()=>now,ready:()=>true,scheduleAllowed:core.isOperatingSchedule,loadVerifiedPlan:()=>plan,isPlanCurrent:()=>true,loadTopic:(_o,tid)=>topics.get(tid),isTopicEligible:(_o,tid)=>topics.has(tid),sendSelf:(_o,msg,deadline,guard)=>{assert(now<deadline&&deadline<=end);assert(guard());sent.push(msg);return {httpStatus:200,body:{result_code:0}};}};
+ const s=store(),sent=[],linkedIds=[];let now=start;
+ const deps={now:()=>now,ready:()=>true,scheduleAllowed:core.isOperatingSchedule,loadVerifiedPlan:()=>plan,isPlanCurrent:()=>true,loadTopic:(_o,tid)=>topics.get(tid),isTopicEligible:(_o,tid)=>topics.has(tid),sendSelf:(_o,msg,deadline,guard,topicId)=>{assert(now<deadline&&deadline<=end);assert(guard());assert(topics.has(topicId));assert(msg.startsWith('['+topicId+' '));linkedIds.push(topicId);sent.push(msg);return {httpStatus:200,body:{result_code:0}};}};
  svc.saveSettings(s,owner,0,settings);
- return {s,plan,topics,sent,deps,setNow:n=>now=n,tick:()=>svc.runTick(s,owner,deps)};
+ return {s,plan,topics,sent,linkedIds,deps,setNow:n=>now=n,tick:()=>svc.runTick(s,owner,deps)};
 }
 const ids=Array.from({length:215},(_,i)=>'T'+String(i+1).padStart(4,'0')),f=fixture(ids);
 f.setNow(start-1);assert.equal(f.tick().reason,'outside-window');
@@ -46,6 +46,8 @@ long.setNow(start+300000);const second=long.tick();
 assert.equal(second.reserved,2);assert.equal(second.attempted,firstParts.length-20+2);
 assert.equal(svc.status(long.s,owner,date).confirmed,3);
 assert.deepEqual(long.sent.slice(0,firstParts.length),firstParts.map(p=>p.message));
+assert(long.linkedIds.slice(0,firstParts.length).every(id=>id==='T0001'));
+assert.deepEqual(long.linkedIds.slice(firstParts.length),['T0002','T0003']);
 const legacy=fixture(['T0001']);svc.saveSettings(legacy.s,owner,1,{...settings,maxTopicsPerSlot:5});
 const before=JSON.stringify([...legacy.s.m]);assert.equal(legacy.tick().reason,'schedule-settings-required');
 assert.equal(JSON.stringify([...legacy.s.m]),before);assert.equal(legacy.sent.length,0);

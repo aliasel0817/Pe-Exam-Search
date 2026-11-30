@@ -4898,6 +4898,29 @@ const els = {};
 // Read-only UI cache. Switching the device-list filter never calls revoke/approve APIs.
 let securityDevicesCache = [];
 
+// Read-only notification deep link. No session or authentication changes.
+let pendingNotificationTopicId = null;
+function readNotificationTopicLink() {
+  const ids = new URLSearchParams(window.location.search).getAll('topicId');
+  if (!ids.length) return null;
+  if (ids.length !== 1 || !/^T\d{4}$/.test(ids[0])) {
+    showToast('학습 알림 링크의 토픽 ID가 올바르지 않습니다.');
+    return null;
+  }
+  return ids[0];
+}
+function showPendingNotificationTopic() {
+  const id = pendingNotificationTopicId;
+  if (!id || !allTopics.some(topic => topic.topicId === id)) return false;
+  // Use the existing read-only learning-topic navigation and detail controls.
+  navigateToLearningTopic(id);
+  if (currentTopicId !== id) return false;
+  pendingNotificationTopicId = null;
+  return true;
+}
+function noticePendingNotificationTopic() {
+  if (pendingNotificationTopicId) showToast('알림 링크 토픽 '+pendingNotificationTopicId+'을(를) 찾지 못했습니다. 인터넷 연결 및 MASTER 갱신 후 다시 확인해 주세요.');
+}
 window.addEventListener('DOMContentLoaded', init);
 
 async function ensureDatabaseReady() {
@@ -4923,6 +4946,7 @@ function setInitialDataButtonsDisabled(disabled) {
 
 async function init() {
   bindElements();
+  pendingNotificationTopicId = readNotificationTopicLink();
   setInitialDataButtonsDisabled(true);
   bindEvents();
 
@@ -5009,7 +5033,8 @@ async function init() {
   if (allTopics.length) {
     // 마지막으로 보던 토픽을 필터가 첫 토픽을 자동선택하기 전에 먼저 복원한다.
     // 기존 코드는 applyFilters()가 먼저 T0001을 선택하면서 LAST_TOPIC_KEY를 덮어쓰는 문제가 있었다.
-    const savedTopicId = localStorage.getItem(LAST_TOPIC_KEY);
+    const savedTopicId = (pendingNotificationTopicId && allTopics.some(topic => topic.topicId === pendingNotificationTopicId))
+      ? pendingNotificationTopicId : localStorage.getItem(LAST_TOPIC_KEY);
     const savedTopic = savedTopicId ? allTopics.find(topic => topic.topicId === savedTopicId) : null;
     if (savedTopic) {
       currentTopicId = savedTopic.topicId;
@@ -5026,6 +5051,12 @@ async function init() {
     }
   } else {
     showEmptyState();
+  }
+  // Kakao in-app browser may have an empty/stale local cache. Use the existing
+  // validated MASTER download once, only for a missing valid link and the normal default server.
+  if (pendingNotificationTopicId && !showPendingNotificationTopic()) {
+    if (navigator.onLine && getApiUrl() === normalizeApiUrl(DEFAULT_API_URL)) await refreshMaster();
+    noticePendingNotificationTopic();
   }
   scheduleLearningAutoSync('앱 실행', 1200);
 }
@@ -6032,11 +6063,12 @@ async function refreshMaster() {
         ? currentTopicId
         : (localStorage.getItem(LAST_TOPIC_KEY) || filteredTopics[0]?.topicId)
     );
-    showTopicById(preferredId);
+    if (!showPendingNotificationTopic()) showTopicById(preferredId);
     const pdfWarning = referencePdfResult.missingCount || referencePdfResult.staleCount
       ? ` · P/Q 미연결 ${referencePdfResult.missingCount.toLocaleString()} · 오래된 연결 ${referencePdfResult.staleCount.toLocaleString()}`
       : '';
     showToast(`MASTER 갱신 완료 · ${topics.length.toLocaleString()}개 토픽 · 첨부 ${attachments.length.toLocaleString()}개 · 원본PDF 연결 ${referencePdfResult.links.length.toLocaleString()}개 · 원본페이지 ${referencePdfPages.length.toLocaleString()}개${pdfWarning}`);
+    noticePendingNotificationTopic();
   } catch (error) {
     console.error(error);
     showToast(error.message || 'MASTER 갱신에 실패했습니다. 기존 캐시는 유지됩니다.');

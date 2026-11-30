@@ -22,7 +22,7 @@
  function create(config,deps){
   must(config&&text(config.ownerId,200)&&text(config.clientId,300)&&text(config.clientSecret,300)&&account(config.appId),'server app configuration required');
   must(/^https:\/\/[A-Za-z0-9.-]+(?::\d+)?\/[^?#\s]*$/.test(config.redirectUri||''),'fixed HTTPS redirect required');
-  must(/^https:\/\/[A-Za-z0-9.-]+(?::\d+)?\/[^\s]*$/.test(config.linkUrl||''),'fixed HTTPS link required');
+  must(/^https:\/\/[A-Za-z0-9.-]+(?::\d+)?\/[^?#\s]*$/.test(config.linkUrl||''),'fixed HTTPS link required');
   must(Number.isSafeInteger(config.dailyBudget)&&config.dailyBudget>=1&&config.dailyBudget<=30000&&Number.isSafeInteger(config.monthlyBudget)&&config.monthlyBudget>=config.dailyBudget&&config.monthlyBudget<=3000000,'explicit free-budget ceiling required');
   for(const k of ['now','randomState','sha256','request','sleep','approved','assertLocked'])must(typeof deps?.[k]==='function','trusted adapter required: '+k);
   must(deps.vault&&typeof deps.vault.read==='function'&&typeof deps.vault.write==='function','private vault required');
@@ -148,8 +148,10 @@
    const v=read(),n=clock();
    return !!(v.armed&&v.token&&v.boundId&&v.token.refreshUntil>n&&windowOpen(n)&&remaining(budget(v,n)));
   }
-  function sendSelf(target,message,deadline,guard){
-   lock();must(target===owner&&text(message,200)&&Number.isSafeInteger(deadline)&&typeof guard==='function','invalid self-message');
+  function sendSelf(target,message,deadline,guard,topicId){
+   lock();must(target===owner&&text(message,200)&&Number.isSafeInteger(deadline)&&typeof guard==='function'&&typeof topicId==='string'&&/^T\d{4}$/.test(topicId),'invalid self-message or topic ID');
+   // The ID comes from the verified server-side reservation, never a supplied destination URL.
+   const topicUrl=config.linkUrl+'?topicId='+encodeURIComponent(topicId);
    deadline=Math.min(deadline,core.windowBounds(keyDate(clock())).end);
    const skip={notAttempted:true};
    if(!ready(target)||clock()>=deadline||guard()!==true)return skip;
@@ -158,7 +160,7 @@
    const wait=1000-(clock()-budget(v,clock()).lastAt);
    if(wait>0){if(clock()+wait>=deadline)return skip;deps.sleep(wait);}
    if(!windowOpen(clock())||clock()>=deadline||deps.approved(owner)!==true||guard()!==true)return skip;
-   const template={object_type:'text',text:message,link:{web_url:config.linkUrl,mobile_web_url:config.linkUrl},button_title:'학습노트 보기'};
+   const template={object_type:'text',text:message,link:{web_url:topicUrl,mobile_web_url:topicUrl},button_title:'토픽 상세 확인'};
    const reply=call(v,SEND,'POST',{template_object:JSON.stringify(template)},t.accessToken,deadline,()=>deps.approved(owner)===true&&windowOpen(clock())&&guard()===true);
    if(reply?.notAttempted===true)return skip;
    const body=reply?.body;
