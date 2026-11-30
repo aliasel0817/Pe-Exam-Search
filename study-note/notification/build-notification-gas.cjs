@@ -3,7 +3,7 @@
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const sha=s=>crypto.createHash('sha256').update(s).digest('hex');
 const root=__dirname;
-const dedicated=['study-notification-core.js','study-notification-service.js','study-notification-plan-reader.js','study-notification-workload.js','study-notification-gas-store.gs','study-notification-kakao.js','study-notification-kakao-gas.gs','study-notification-host.js','study-notification-relay.js','study-notification-relay-gas.gs','study-notification-dedicated.entry.gs'];
+const dedicated=['study-notification-core.js','study-notification-service.js','study-notification-plan-reader.js','study-notification-workload.js','study-notification-gas-store.gs','study-notification-kakao.js','study-notification-kakao-gas.gs','study-notification-host.js','study-notification-relay.js','study-notification-relay-gas.gs','study-notification-runtime.gs','study-notification-dedicated.entry.gs'];
 const bridge=['study-notification-relay.js','study-notification-relay-gas.gs','study-notification-main-bridge.addon.gs'];
 function combine(files){return files.map(f=>'// FILE: '+f+'\n'+fs.readFileSync(path.join(root,f),'utf8').replace(/\r\n/g,'\n')).join('\n;\n');}
 function patchMain(source,approvedSha){

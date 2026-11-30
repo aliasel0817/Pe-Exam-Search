@@ -42,6 +42,13 @@
   function testApproved(target){return target===owner&&typeof deps.testApproved==='function'&&deps.testApproved(owner)===true&&current(plan());}
   const provider=deps.createProvider({assertLocked:()=>activeTx!==null,approved,testApproved});
   const testKey=date=>'test|'+encodeURIComponent(owner)+'|'+date;
+  function testTopic(p,date){
+   if(!current(p))return null;
+   const day=p.days.find(d=>d.date===date);
+   // Test uses one actual assigned eligible topic, no client-supplied URL or text.
+   // The fixed test message itself contains no learning content.
+   return day?.ids.find(id=>deps.reader.loadTopic(owner,id)?.topicId===id&&deps.reader.isTopicEligible(owner,id)===true)||null;
+  }
   function auth(request){
    const ctx=deps.verifySignedRequest(request);
    must(ctx&&ctx.verified===true&&ctx.ownerId===owner&&typeof ctx.sessionBinding==='string'&&ctx.sessionBinding.length>0,'authenticated owner required');
@@ -57,7 +64,7 @@
    const schedulePolicyReady=!r.settings||core.isOperatingSchedule(r.settings);
    const nextCheckAt=ready&&selectedPlanReady&&schedulePolicyReady&&account.armed===true&&r.settings?.enabled===true&&day?.ids.length>stats.confirmed&&candidate<end?candidate:null;
    const lastTest=activeTx.get(testKey(date));
-   const testReady=testApproved(owner)&&account.connected&&!account.refreshExpired&&now>=start&&now<end&&(!lastTest||lastTest.state==='not-attempted');
+   const testReady=testApproved(owner)&&account.connected&&!account.refreshExpired&&now>=start&&now<end&&(!lastTest||lastTest.state==='not-attempted')&&!!testTopic(p,date);
    return {date,nextCheckAt,testReady,schedulePolicyReady,settingsVersion:r.version,settings:r.settings,defaultPlanId:defaultId,selectedPlanReady,plans,
     account,releaseReady:ready,
     stats:p&&selectedPlanReady&&r.settings?.planId===p.id?{assigned:day?.ids.length||0,confirmed:stats.confirmed,pending:stats.pending,unknown:stats.unknown,rejected:stats.rejected}:null};
@@ -106,14 +113,16 @@
    must(account.connected&&!account.refreshExpired&&typeof provider.sendTest==='function','test account not ready');
    const key=testKey(local.date),prev=activeTx.get(key);
    if(prev&&prev.state!=='not-attempted')return {ok:false,reason:'test-already-attempted',confirmed:prev.state==='confirmed',unknown:['sending','unknown'].includes(prev.state)};
-   activeTx.commit([{key,value:{state:'sending',at:n}}]);
+   const p=plan(),topicId=testTopic(p,local.date);
+   must(topicId,'eligible assigned test topic required');
+   activeTx.commit([{key,value:{state:'sending',at:n,topicId}}]);
    let state='unknown';
    try{
-    const reply=provider.sendTest(ctx,deadline,()=>testApproved(owner)&&core.kst(deps.now()).date===local.date&&deps.now()<deadline);
+    const reply=provider.sendTest(ctx,deadline,()=>testApproved(owner)&&current(p)&&deps.reader.isTopicEligible(owner,topicId)===true&&core.kst(deps.now()).date===local.date&&deps.now()<deadline,topicId);
     state=reply?.notAttempted===true?'not-attempted':core.classifyKakaoOutcome(reply?.httpStatus,reply?.body);
    }catch(_){}
-   activeTx.commit([{key,value:{state,at:n}}]);
-   return {ok:state==='confirmed',confirmed:state==='confirmed',unknown:state==='unknown',reason:state};
+   activeTx.commit([{key,value:{state,at:n,topicId}}]);
+   return {ok:state==='confirmed',confirmed:state==='confirmed',unknown:state==='unknown',reason:state,topicId};
   }
   function disconnect(ctx){
    // provider disconnect erases local credentials and disarms before any unlink I/O.
@@ -150,8 +159,8 @@
   }
   // No client route maps to tick. Only a future explicitly activated trusted
   // scheduler may call this method. No manual arbitrary-message endpoint.
-  function tick(){
-   return service.runTick(store,owner,{now:deps.now,scheduleAllowed:core.isOperatingSchedule,ready:target=>approved(target)&&provider.ready(target),
+  function tick(executionDeadline){
+   return service.runTick(store,owner,{now:deps.now,executionDeadline,scheduleAllowed:core.isOperatingSchedule,ready:target=>approved(target)&&provider.ready(target),
     loadVerifiedPlan:(target,planId)=>target===owner&&planId===selectedId()?plan(planId):null,
     isPlanCurrent:(target,p)=>target===owner&&current(p),
     loadTopic:(target,tid)=>target===owner?deps.reader.loadTopic(owner,tid):null,

@@ -63,14 +63,14 @@ const plan={id,name:hostFactory.NAME,verified:true,rounds:3,activeRevision:1,act
 const h=hostFactory.create({ownerId:owner,targetPlanId:id},{store,now:()=>n,releaseApproved:()=>false,testApproved:()=>testApproved,
  verifySignedRequest:x=>x==='verified'?{verified:true,ownerId:owner,sessionBinding:'synthetic'}:null,
  reader:{listVerifiedPlans:()=>[plan],loadVerifiedPlan:(_o,pid)=>pid===plan.id?plan:null,isPlanCurrent:()=>true,loadTopic:()=>({topicId:'T0001',topicName:'synthetic'}),isTopicEligible:()=>true},
- createProvider:bridge=>({status:()=>({connected:true,armed,refreshExpired:false}),arm:(_ctx,on)=>{armed=on;},ready:()=>false,sendTest:(_ctx,_deadline,guard)=>{assert.equal(bridge.assertLocked(),true);assert.equal(guard(),true);calls++;return {httpStatus:200,body:{result_code:0}};}})});
+ createProvider:bridge=>({status:()=>({connected:true,armed,refreshExpired:false}),arm:(_ctx,on)=>{armed=on;},ready:()=>false,sendTest:(_ctx,_deadline,guard,topicId)=>{assert.equal(bridge.assertLocked(),true);assert.equal(guard(),true);assert.equal(topicId,'T0001');calls++;return {httpStatus:200,body:{result_code:0}};}})});
 const call=(a,d)=>h.dispatch(a,'verified',d);
 assert.equal(call('snapshot').testReady,false);
 assert.throws(()=>call('test',{expectedVersion:0,confirm:true}),/gate/);assert.equal(calls,0);
 testApproved=true;assert.equal(call('snapshot').testReady,true);
 assert.throws(()=>call('test',{expectedVersion:0,confirm:false}),/confirmation/);
 assert.equal(call('test',{expectedVersion:1,confirm:true}).reason,'settings-conflict');
-assert.equal(call('test',{expectedVersion:0,confirm:true}).confirmed,true);
+const tested=call('test',{expectedVersion:0,confirm:true});assert.equal(tested.confirmed,true);assert.equal(tested.topicId,'T0001');
 assert.equal(armed,false);assert.equal(calls,1);
 assert.equal(call('test',{expectedVersion:0,confirm:true}).reason,'test-already-attempted');assert.equal(calls,1);
 assert.equal(call('snapshot').testReady,false);assert.equal(call('history',{date:'2026-11-27'}).total,0);
