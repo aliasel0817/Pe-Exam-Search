@@ -15,7 +15,7 @@ function memory(){
 }
 const owner='synthetic-owner',id='synthetic-3-rounds';
 const settings={...core.DEFAULTS,enabled:true,planId:id,maxMessagesPerSlot:2,maxTopicsPerSlot:1};
-const start=Date.parse('2026-11-27T08:30:00+09:00');
+const start=Date.parse('2026-11-27T08:00:00+09:00');
 const plan={id,rounds:3,verified:true,activeRevision:1,activeHash:'a'.repeat(64),days:[{date:'2026-11-27',round:1,ids:['T0001']}]};
 const topic={topicId:'T0001',topicName:'Synthetic',concept:'가😀'.repeat(180),keywords:'K',mnemonic:'M'};
 const prepared=core.prepareTopic(topic,settings);
@@ -57,8 +57,8 @@ assert.equal(called,1);
 assert.equal(svc.status(crashed,owner,'2026-11-27').unknown,1);
 // End-window check occurs between each request.
 const boundary=memory();svc.saveSettings(boundary,owner,0,settings);
-now=Date.parse('2026-11-27T19:55:00+09:00');let boundaryCalls=0;
-svc.runTick(boundary,owner,{...deps,sendSelf:()=>{boundaryCalls++;now=Date.parse('2026-11-27T20:00:00+09:00');return {httpStatus:200,body:{result_code:0}};}});
+now=Date.parse('2026-11-27T17:55:00+09:00');let boundaryCalls=0;
+svc.runTick(boundary,owner,{...deps,sendSelf:()=>{boundaryCalls++;now=Date.parse('2026-11-27T18:00:00+09:00');return {httpStatus:200,body:{result_code:0}};}});
 assert.equal(boundaryCalls,1);
 assert.equal(svc.runTick(boundary,owner,deps).reason,'outside-window');
 assert.equal(svc.status(boundary,owner,'2026-11-27').pending,1);

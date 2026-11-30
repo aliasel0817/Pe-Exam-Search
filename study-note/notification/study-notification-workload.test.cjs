@@ -4,7 +4,7 @@ const date='2026-11-30',topic=(id,extra={})=>({topicId:id,topicName:'Synthetic t
 const rows=new Map([['T0001',topic('T0001',{technicalComponents:'x'.repeat(5000)})],['T0002',topic('T0002',{relatedTopics:''})],['T0003',topic('T0003')]]);
 const p={id:'synthetic-plan',name:'synthetic',rounds:3,activeRevision:1,activeHash:'a'.repeat(64),verified:true,days:[{date,round:1,ids:[...rows.keys()]}]};
 const r=w.analyzeDay(p,date,id=>rows.get(id));
-assert.equal(r.assigned,3);assert.equal(r.eligible,3);assert.equal(r.slots,138);assert.equal(r.partCapacity,2760);
+assert.equal(r.assigned,3);assert.equal(r.eligible,3);assert.equal(r.slots,120);assert.equal(r.partCapacity,2400);
 for(const [name,fields] of [['title',[]],...core.FIELDS.map(([f])=>[f,[f]]),['default',core.DEFAULTS.fields],['all',core.FIELDS.map(x=>x[0])]]){
  const expected=[...rows.values()].map(t=>core.prepareTopic(t,{...core.DEFAULTS,planId:p.id,fields}).parts.length);
  assert.equal(r.profiles[name].messages,expected.reduce((a,b)=>a+b,0));assert.equal(r.profiles[name].maxPartsPerTopic,Math.max(...expected));
@@ -13,7 +13,7 @@ assert.equal(r.profiles.all.topicsOverSlotCap,1);assert.equal(r.profiles.all.mis
 assert.equal(r.profiles.all.idealSchedule.complete,true);assert.equal(r.profiles.all.idealSchedule.confirmedParts,r.profiles.all.messages);
 assert(r.profiles.all.idealSchedule.usedSlots>1);assert(!JSON.stringify(r).includes('Synthetic topic'));assert(!JSON.stringify(r).includes('T0001'));
 const limited=w.analyzeDay(p,date,id=>rows.get(id),{intervalMinutes:60,maxMessagesPerSlot:1,maxTopicsPerSlot:1});
-assert.equal(limited.slots,12);assert.equal(limited.profiles.all.idealSchedule.complete,false);
+assert.equal(limited.slots,10);assert.equal(limited.profiles.all.idealSchedule.complete,false);
 assert(limited.profiles.all.idealSchedule.remainingTopics>0);assert.equal(limited.profiles.all.withinPartCapacity,false);
 const missing=w.analyzeDay(p,date,id=>id==='T0003'?null:rows.get(id));
 assert.equal(missing.unavailable,1);assert.equal(missing.profiles.default.idealSchedule.complete,false);

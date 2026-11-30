@@ -50,8 +50,7 @@ var PN4Dedicated=(function(){
   const c=cfg();
   if(c.p.getProperty('PE_NOTIFICATION_RELEASE_APPROVED')!=='YES'||
      c.p.getProperty('PE_NOTIFICATION_SCHEDULER_APPROVED')!=='YES')return {reason:'disabled'};
-  const n=StudyNotificationCore.kst(Date.now());
-  if(n.minute<510||n.minute>=1200)return {reason:'outside-window'};
+  if(!StudyNotificationCore.slotAt(Date.now(),StudyNotificationCore.DEFAULTS.intervalMinutes).inWindow)return {reason:'outside-window'};
   return host(c,null).host.tick();
  }
  // Editor-only read-only preflight. The actual private workbook is created

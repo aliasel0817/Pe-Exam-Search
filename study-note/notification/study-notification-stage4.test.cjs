@@ -3,7 +3,7 @@ const assert=require('node:assert/strict'),crypto=require('node:crypto'),fs=requ
 const relay=require('./study-notification-relay.js'),client=require('./study-notification-client.js'),core=require('./study-notification-core.js'),hostFactory=require('./study-notification-host.js'),builder=require('./build-notification-gas.cjs');
 const copy=v=>JSON.parse(JSON.stringify(v)),sha=v=>crypto.createHash('sha256').update(v).digest('hex');
 const mac=v=>crypto.createHmac('sha256','synthetic-relay-secret').update(v).digest('hex');
-const start=Date.parse('2026-11-27T08:30:00+09:00'),owner='synthetic-owner',id='synthetic-plan';
+const start=Date.parse('2026-11-27T08:00:00+09:00'),owner='synthetic-owner',id='synthetic-plan';
 let n=start,i=0;const used=new Set();
 const r=relay.create({owner,now:()=>n,nonce:()=>sha('nonce-'+(++i)),mac,consume:key=>{if(used.has(key))return false;used.add(key);return true;}});
 const req=r.request('snapshot',sha('session'),{});

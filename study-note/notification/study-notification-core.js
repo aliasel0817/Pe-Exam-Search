@@ -11,10 +11,10 @@
     ['features','특징'],['technicalComponents','기술요소/구성요소'],
     ['keywords','키워드'],['mnemonic','암기법'],['relatedTopics','관련토픽']
   ].map(Object.freeze));
-  const START=510, END=1200, INTERVALS=Object.freeze([1,3,5,10,15,30,60]);
+  const START=480, END=1080, INTERVALS=Object.freeze([1,3,5,10,15,30,60]);
   const PLAN=/^[A-Za-z0-9][A-Za-z0-9_.-]{1,79}$/, TOPIC=/^T\d{4}$/, HASH=/^[a-f0-9]{64}$/i;
   const DEFAULTS=Object.freeze({enabled:false,intervalMinutes:5,selectionOrder:'schedule',
-    fields:Object.freeze(['concept','keywords','mnemonic']),maxTopicsPerSlot:5,maxMessagesPerSlot:20});
+    fields:Object.freeze(['concept','keywords']),maxTopicsPerSlot:2,maxMessagesPerSlot:20});
   function requireValue(ok,message){if(!ok)throw new Error(message);}
   function isDate(value){
     if(typeof value!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(value))return false;
@@ -43,6 +43,17 @@
     requireValue(Number.isFinite(d.getTime()),'invalid instant');
     return {date:d.toISOString().slice(0,10),minute:d.getUTCHours()*60+d.getUTCMinutes()};
   }
+  const clockLabel=minute=>String(Math.floor(minute/60)).padStart(2,'0')+':'+String(minute%60).padStart(2,'0');
+  const WINDOW_LABEL=clockLabel(START)+'~'+clockLabel(END);
+  function windowBounds(date){
+    requireValue(isDate(date),'valid local date required');
+    const midnight=Date.parse(date+'T00:00:00+09:00');
+    return {start:midnight+START*60000,end:midnight+END*60000};
+  }
+  // Parse older stored settings without altering them. Actual operating sends
+  // require the newly approved cadence; stale settings can still be paused.
+  const isOperatingSchedule=s=>s?.intervalMinutes===DEFAULTS.intervalMinutes&&s?.maxTopicsPerSlot===DEFAULTS.maxTopicsPerSlot&&
+    integer(s?.maxMessagesPerSlot,1,DEFAULTS.maxMessagesPerSlot);
   function slotAt(now,interval){
     requireValue(INTERVALS.includes(interval),'unsupported interval');
     const local=kst(now);
@@ -108,7 +119,9 @@
       return stableRank(prefix+a)-stableRank(prefix+b)||a.localeCompare(b);
     });
     if(!available.length)return empty('nothing-to-send',{slotKey,remaining:0});
-    const wanted=Math.ceil(available.length/slot.remainingSlots);
+    // Allocate up to the fixed new-topic limit now, not spread the remaining
+    // assignments over the entire day. This leaves late slots for safe resume.
+    const wanted=Math.min(available.length,s.maxTopicsPerSlot);
     const candidates=available.slice(0,Math.min(wanted,s.maxTopicsPerSlot)).map(topicId=>({
       ownerId:owner,planId:s.planId,date:slot.date,round:day.round,topicId,
       dailyKey:dailyKey(owner,s.planId,slot.date,topicId),
@@ -163,6 +176,6 @@
     if(integer(httpStatus,400,499)&&body&&Number.isInteger(body.code)&&body.code<0)return 'rejected';
     return 'unknown';
   }
-  return Object.freeze({FIELDS,DEFAULTS,START,END,INTERVALS,cleanSettings,kst,slotAt,dailyKey,roundKey,
+  return Object.freeze({FIELDS,DEFAULTS,START,END,INTERVALS,WINDOW_LABEL,windowBounds,isOperatingSchedule,cleanSettings,kst,slotAt,dailyKey,roundKey,
     proposeSlot,buildBody,splitBody,prepareTopic,classifyKakaoOutcome});
 });

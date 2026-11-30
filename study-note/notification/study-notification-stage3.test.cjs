@@ -2,7 +2,7 @@
 const assert=require('node:assert/strict'),crypto=require('node:crypto');
 const kakao=require('./study-notification-kakao.js'),core=require('./study-notification-core.js'),svc=require('./study-notification-service.js'),panel=require('./study-notification-panel.js');
 const copy=v=>JSON.parse(JSON.stringify(v)),sha=v=>crypto.createHash('sha256').update(v).digest('hex');
-const start=Date.parse('2026-11-27T08:30:00+09:00'),end=Date.parse('2026-11-27T20:00:00+09:00');
+const start=Date.parse('2026-11-27T08:00:00+09:00'),end=Date.parse('2026-11-27T18:00:00+09:00');
 const config={ownerId:'synthetic-owner',clientId:'synthetic-client',clientSecret:'synthetic-secret',appId:'1234',redirectUri:'https://example.invalid/callback',linkUrl:'https://example.invalid/study',dailyBudget:100,monthlyBudget:3000};
 const ctx={verified:true,ownerId:config.ownerId,sessionBinding:'synthetic-session'},other={...ctx,sessionBinding:'other-session'};
 function fixture(overrides={}){

@@ -2,12 +2,12 @@
 const assert=require('node:assert/strict');
 const c=require('./study-notification-core.js');
 const settings={...c.DEFAULTS,enabled:true,planId:'synthetic-three-rounds'};
-const now=Date.parse('2026-11-27T08:30:00+09:00');
+const now=Date.parse('2026-11-27T08:00:00+09:00');
 const plan={id:settings.planId,rounds:3,verified:true,activeRevision:1,activeHash:'a'.repeat(64),days:[{date:'2026-11-27',round:1,ids:['T0001','T0002','T0003']}]};
 const input={settings,now,ownerId:'synthetic',plan,records:[],claimedSlotKeys:[]};
 assert.equal(c.slotAt(now-60000,5).inWindow,false);
-assert.equal(c.slotAt(now,5).total,138);
-assert.equal(c.slotAt(Date.parse('2026-11-27T20:00:00+09:00'),5).inWindow,false);
+assert.equal(c.slotAt(now,5).total,120);
+assert.equal(c.slotAt(Date.parse('2026-11-27T18:00:00+09:00'),5).inWindow,false);
 assert.equal(c.proposeSlot({...input,plan:null}).reason,'plan-unavailable');
 assert.equal(c.proposeSlot({...input,plan:{...plan,verified:false}}).reason,'plan-unavailable');
 assert.equal(c.proposeSlot({...input,plan:{...plan,rounds:5}}).reason,'plan-unavailable');

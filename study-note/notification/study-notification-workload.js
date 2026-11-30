@@ -13,27 +13,26 @@
   // All ticks occur exactly on time and all I/O is instantaneous/confirmed.
   // No historical claims, real network, quota or execution-time guarantee.
   const ownerId='workload-estimate',jobs=new Map(),records=[];
-  const total=core.slotAt(Date.parse(day.date+'T08:30:00+09:00'),settings.intervalMinutes).total;
+  const total=core.slotAt(core.windowBounds(day.date).start,settings.intervalMinutes).total;
   let sent=0,completed=0,used=0;
   for(let i=0;i<total;i++){
-   const now=Date.parse(day.date+'T08:30:00+09:00')+i*settings.intervalMinutes*60000;
+   const now=core.windowBounds(day.date).start+i*settings.intervalMinutes*60000;
    const proposal=core.proposeSlot({settings,now,ownerId,plan,records,claimedSlotKeys:[]});
    if(!['ready','nothing-to-send'].includes(proposal.reason))break;
-   let visited=0,parts=0;
+   let pendingVisited=0,newReserved=0,parts=0;
    function deliver(job){
-    visited++;
     const n=Math.min(job.left,settings.maxMessagesPerSlot-parts);
     job.left-=n;parts+=n;sent+=n;if(!job.left)completed++;
    }
    for(const job of jobs.values()){
-    if(visited>=settings.maxTopicsPerSlot||parts>=settings.maxMessagesPerSlot)break;
-    if(job.left)deliver(job);
+    if(pendingVisited>=settings.maxMessagesPerSlot||parts>=settings.maxMessagesPerSlot)break;
+    if(job.left){pendingVisited++;deliver(job);}
    }
    for(const candidate of proposal.candidates){
-    if(visited>=settings.maxTopicsPerSlot||parts>=settings.maxMessagesPerSlot)break;
+    if(newReserved>=settings.maxTopicsPerSlot||parts>=settings.maxMessagesPerSlot)break;
     const n=counts.get(candidate.topicId);
     if(!n||jobs.has(candidate.topicId))continue;
-    const job={left:n};jobs.set(candidate.topicId,job);records.push(candidate);deliver(job);
+    const job={left:n};jobs.set(candidate.topicId,job);records.push(candidate);newReserved++;deliver(job);
    }
    if(parts)used++;
    if(completed===counts.size)break;
@@ -52,10 +51,10 @@
   must(Array.isArray(day.ids)&&day.ids.every(id=>/^T\d{4}$/.test(id))&&new Set(day.ids).size===day.ids.length&&
    (!day.ids.length||[1,2,3].includes(day.round)),'invalid daily assignment');
   const base=core.cleanSettings({...core.DEFAULTS,...options,planId:plan.id,enabled:true,fields:[]});
-  const slots=core.slotAt(Date.parse(date+'T08:30:00+09:00'),base.intervalMinutes).total;
+  const slots=core.slotAt(core.windowBounds(date).start,base.intervalMinutes).total;
   const result={readOnly:true,date,round:day.round,assigned:day.ids.length,eligible:0,unavailable:0,
    intervalMinutes:base.intervalMinutes,maxTopicsPerSlot:base.maxTopicsPerSlot,maxMessagesPerSlot:base.maxMessagesPerSlot,
-   slots,partCapacity:slots*base.maxMessagesPerSlot,topicVisitCapacity:slots*base.maxTopicsPerSlot,profiles:{}};
+   slots,partCapacity:slots*base.maxMessagesPerSlot,newTopicCapacity:slots*base.maxTopicsPerSlot,profiles:{}};
   const topics=new Map();
   for(const id of day.ids){
    const t=loadTopic(id);

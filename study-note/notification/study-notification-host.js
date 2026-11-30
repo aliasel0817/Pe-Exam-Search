@@ -49,12 +49,13 @@
    const p=plan(),r=service.readSettings(store,owner),account=provider.status(ctx),date=core.kst(deps.now()).date;
    const day=p?.days.find(d=>d.date===date),stats=service.status(store,owner,date,day||{round:null,ids:[]});
    const ready=approved(owner)&&account.connected&&!account.refreshExpired;
-   const now=deps.now(),start=Date.parse(date+'T08:30:00+09:00'),end=Date.parse(date+'T20:00:00+09:00');
+   const now=deps.now(),{start,end}=core.windowBounds(date);
    const candidate=Math.max(now,start,service.nextEligible(store,owner)||0);
-   const nextCheckAt=ready&&account.armed===true&&r.settings?.enabled===true&&day?.ids.length>stats.confirmed&&candidate<end?candidate:null;
+   const schedulePolicyReady=!r.settings||core.isOperatingSchedule(r.settings);
+   const nextCheckAt=ready&&schedulePolicyReady&&account.armed===true&&r.settings?.enabled===true&&day?.ids.length>stats.confirmed&&candidate<end?candidate:null;
    const lastTest=activeTx.get(testKey(date));
    const testReady=testApproved(owner)&&account.connected&&!account.refreshExpired&&now>=start&&now<end&&(!lastTest||lastTest.state==='not-attempted');
-   return {date,nextCheckAt,testReady,settingsVersion:r.version,settings:r.settings,plans:p&&current(p)?[{id:p.id,name:p.name,rounds:p.rounds,verified:true}]:[],
+   return {date,nextCheckAt,testReady,schedulePolicyReady,settingsVersion:r.version,settings:r.settings,plans:p&&current(p)?[{id:p.id,name:p.name,rounds:p.rounds,verified:true}]:[],
     account,releaseReady:ready,
     stats:p&&current(p)&&r.settings?.planId===id?{assigned:day?.ids.length||0,confirmed:stats.confirmed,pending:stats.pending,unknown:stats.unknown,rejected:stats.rejected}:null};
   }
@@ -64,6 +65,7 @@
    if(old.version!==data.expectedVersion)return {ok:false,reason:'settings-conflict',version:old.version};
    must(s.planId===id||(!s.enabled&&s.planId===old.settings?.planId),'wrong plan ID');
    if(s.enabled){
+    must(core.isOperatingSchedule(s),'current five-minute two-topic schedule required');
     const status=provider.status(ctx);
     must(approved(owner)&&status.connected&&!status.refreshExpired,'enable gate not ready');
    }
@@ -92,8 +94,8 @@
    must(data?.confirm===true&&Number.isSafeInteger(data.expectedVersion),'explicit test confirmation required');
    const version=service.readSettings(store,owner).version;
    if(version!==data.expectedVersion)return {ok:false,reason:'settings-conflict'};
-   const n=deps.now(),local=core.kst(n),deadline=Date.parse(local.date+'T20:00:00+09:00');
-   must(testApproved(owner)&&local.minute>=510&&local.minute<1200,'test gate not ready');
+   const n=deps.now(),local=core.kst(n),deadline=core.windowBounds(local.date).end;
+   must(testApproved(owner)&&core.slotAt(n,core.DEFAULTS.intervalMinutes).inWindow,'test gate not ready');
    const account=provider.status(ctx);
    must(account.connected&&!account.refreshExpired&&typeof provider.sendTest==='function','test account not ready');
    const key=testKey(local.date),prev=activeTx.get(key);
@@ -143,7 +145,7 @@
   // No client route maps to tick. Only a future explicitly activated trusted
   // scheduler may call this method. No manual arbitrary-message endpoint.
   function tick(){
-   return service.runTick(store,owner,{now:deps.now,ready:target=>approved(target)&&provider.ready(target),
+   return service.runTick(store,owner,{now:deps.now,scheduleAllowed:core.isOperatingSchedule,ready:target=>approved(target)&&provider.ready(target),
     loadVerifiedPlan:(target,planId)=>target===owner&&planId===id?plan():null,
     isPlanCurrent:(target,p)=>target===owner&&current(p),
     loadTopic:(target,tid)=>target===owner?deps.reader.loadTopic(owner,tid):null,

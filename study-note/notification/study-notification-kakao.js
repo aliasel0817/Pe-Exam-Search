@@ -4,10 +4,9 @@
  */
 (function(root,factory){
  'use strict';
- const api=factory();
- if(typeof module==='object'&&module.exports)module.exports=api;
- else root.StudyNotificationKakao=api;
-})(typeof globalThis!=='undefined'?globalThis:this,function(){
+ if(typeof module==='object'&&module.exports)module.exports=factory(require('./study-notification-core.js'));
+ else root.StudyNotificationKakao=factory(root.StudyNotificationCore);
+})(typeof globalThis!=='undefined'?globalThis:this,function(core){
  'use strict';
  const AUTH='https://kauth.kakao.com/oauth/authorize',TOKEN='https://kauth.kakao.com/oauth/token';
  const INFO='https://kapi.kakao.com/v1/user/access_token_info',SCOPES='https://kapi.kakao.com/v2/user/scopes';
@@ -16,8 +15,8 @@
  const text=(v,max)=>typeof v==='string'&&v.length>0&&v.length<=max;
  const account=v=>Number.isSafeInteger(v)&&v>0?String(v):typeof v==='string'&&/^[1-9]\d{0,19}$/.test(v)?v:null;
  const form=o=>Object.keys(o).map(k=>encodeURIComponent(k)+'='+encodeURIComponent(o[k])).join('&');
- const windowOpen=n=>{const d=new Date(n+9*3600000),m=d.getUTCHours()*60+d.getUTCMinutes();return m>=510&&m<1200;};
- const keyDate=n=>new Date(n+9*3600000).toISOString().slice(0,10);
+ const windowOpen=n=>core.slotAt(n,core.DEFAULTS.intervalMinutes).inWindow;
+ const keyDate=n=>core.kst(n).date;
  const success=r=>r&&r.httpStatus>=200&&r.httpStatus<300&&r.body&&typeof r.body==='object';
  const seconds=v=>Number.isSafeInteger(v)&&v>0&&v<=366*86400;
  function create(config,deps){
@@ -151,7 +150,7 @@
   }
   function sendSelf(target,message,deadline,guard){
    lock();must(target===owner&&text(message,200)&&Number.isSafeInteger(deadline)&&typeof guard==='function','invalid self-message');
-   deadline=Math.min(deadline,Date.parse(keyDate(clock())+'T20:00:00+09:00'));
+   deadline=Math.min(deadline,core.windowBounds(keyDate(clock())).end);
    const skip={notAttempted:true};
    if(!ready(target)||clock()>=deadline||guard()!==true)return skip;
    const v=read(),t=refresh(v);
@@ -171,7 +170,7 @@
   function sendTest(ctx,deadline,guard){
    auth(ctx);must(Number.isSafeInteger(deadline)&&typeof guard==='function','invalid test request');
    const skip={notAttempted:true},allow=()=>typeof deps.testApproved==='function'&&deps.testApproved(owner)===true&&guard()===true;
-   deadline=Math.min(deadline,Date.parse(keyDate(clock())+'T20:00:00+09:00'));
+   deadline=Math.min(deadline,core.windowBounds(keyDate(clock())).end);
    if(!allow()||!windowOpen(clock())||clock()>=deadline)return skip;
    const v=read();
    if(!v.token||!v.boundId||v.token.refreshUntil<=clock()||!remaining(budget(v,clock())))return skip;

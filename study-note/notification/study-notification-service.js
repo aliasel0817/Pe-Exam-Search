@@ -75,6 +75,7 @@
       const result={reason:'disabled',attempted:0,confirmedParts:0,held:0,reserved:0};
       if(!record?.settings?.enabled)return result;
       const settings=core.cleanSettings(record.settings),now=deps.now();
+      if(typeof deps.scheduleAllowed==='function'&&deps.scheduleAllowed(settings)!==true)return {...result,reason:'schedule-settings-required'};
       const slot=core.slotAt(now,settings.intervalMinutes);
       if(!slot.inWindow)return {...result,reason:'outside-window'};
       if(deps.ready(owner)!==true)return {...result,reason:'not-ready'};
@@ -86,7 +87,7 @@
       const proposal=core.proposeSlot({settings,now,ownerId:owner,plan,records:jobs,claimedSlotKeys:last?[last.claimedKey]:[]});
       if(!['ready','nothing-to-send'].includes(proposal.reason))return {...result,reason:proposal.reason};
       const day=plan.days.find(d=>d.date===slot.date);
-      const deadline=Date.parse(slot.date+'T00:00:00+09:00')+Math.min(1200,slot.scheduledMinute+settings.intervalMinutes)*60000;
+      const deadline=Date.parse(slot.date+'T00:00:00+09:00')+Math.min(core.END,slot.scheduledMinute+settings.intervalMinutes)*60000;
       if(deps.isPlanCurrent(owner,plan)!==true)return {...result,reason:'plan-changed'};
       // Only current day's still-assigned pending jobs may resume.
       const due=jobs.filter(j=>j.planId===settings.planId&&j.date===slot.date&&j.round===day.round&&day.ids.includes(j.topicId)&&j.status!=='confirmed');
@@ -101,7 +102,7 @@
       const fresh=core.slotAt(deps.now(),settings.intervalMinutes);
       if(!fresh.inWindow||fresh.date!==slot.date||fresh.index!==slot.index)return {...result,reason:'slot-expired'};
       tx.commit([patch(slotKey(owner),{claimedKey:proposal.slotKey,nextEligibleAt:now+settings.intervalMinutes*60000,settingsVersion:record.version})]);
-      let processed=0,stop=false;
+      let pendingVisited=0,stop=false;
       function stillCurrent(){
         const n=core.slotAt(deps.now(),settings.intervalMinutes);
         return n.inWindow&&n.date===slot.date&&n.index===slot.index&&deps.isPlanCurrent(owner,plan)===true;
@@ -112,7 +113,6 @@
         return deps.loadTopic(owner,id)?.topicId===id;
       }
       function deliver(job){
-        processed++;
         if(!eligibleTopic(job.topicId)){result.held++;return;}
         const {rows}=recoverJob(tx,job);
         for(const r of rows){
@@ -142,11 +142,13 @@
         recoverJob(tx,job);
       }
       for(const j of pending){
-        if(stop||processed>=settings.maxTopicsPerSlot||result.attempted>=settings.maxMessagesPerSlot)break;
-        deliver(j);
+        // Continuations do not consume the NEW topic allocation limit, but
+        // remain subject to the same total message/attempt cap and deadline.
+        if(stop||pendingVisited>=settings.maxMessagesPerSlot||result.attempted>=settings.maxMessagesPerSlot)break;
+        pendingVisited++;deliver(j);
       }
       for(const candidate of proposal.candidates){
-        if(stop||processed>=settings.maxTopicsPerSlot||result.attempted>=settings.maxMessagesPerSlot||!canSend())break;
+        if(stop||result.reserved>=settings.maxTopicsPerSlot||result.attempted>=settings.maxMessagesPerSlot||!canSend())break;
         const topic=deps.loadTopic(owner,candidate.topicId);
         if(!topic||topic.topicId!==candidate.topicId){result.held++;continue;}
         const prepared=core.prepareTopic(topic,settings);

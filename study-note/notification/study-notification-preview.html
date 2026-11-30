@@ -20,7 +20,7 @@ const transport={
   return {ok:true};
  },
  history:async d=>({date:d.date,total:d.scope==='unconfirmed-today'?2:0,rows:d.scope==='unconfirmed-today'?[{topicId:'T0001',topicName:'합성 미발송 토픽',status:'unreserved',partCount:0,confirmedParts:0},{topicId:'T0002',topicName:'합성 확인 필요 토픽',status:'unknown',partCount:2,confirmedParts:1,reviewParts:[{part:2,state:'unknown'}]}]:[],nextOffset:null}),
- preview:async settings=>({parts:core.prepareTopic({topicId:'T0001',topicName:'합성 토픽',concept:'개발용 개념 예시입니다. 실제 학습 원문이 아닙니다.',keywords:'예시 키워드',mnemonic:'예시 암기법'},settings).parts.map(x=>x.message)})
+ preview:async settings=>({parts:core.prepareTopic({topicId:'T0001',topicName:'합성 토픽',concept:'개발용 개념 예시입니다. 실제 학습 원문이 아닙니다.',technicalComponents:'개발용 기술요소 예시입니다.',keywords:'예시 키워드',mnemonic:'예시 암기법'},settings).parts.map(x=>x.message)})
 };
 const mounted=panel.mount(document.getElementById('demo'),transport,core,{demo:true,confirmDiscard:()=>true});
 function must(v){if(!v)throw Error('assertion');}
@@ -29,11 +29,22 @@ async function click(t){const b=button(t);must(b&&!b.disabled);b.click();for(let
 async function qa(){
  try{
   await mounted.loaded;
+  const checked=()=>[...document.querySelectorAll('fieldset input:checked')].map(x=>x.value).join(',');
   must(document.querySelectorAll('fieldset input').length===8);
+  must(checked()==='concept,keywords');
+  must(document.querySelector('.pe-notification-panel').textContent.includes('08:00~18:00'));
+  must(document.querySelectorAll('select')[1].value==='5'&&document.querySelectorAll('select')[1].disabled);
+  await click('8개 전체 선택');must(checked().split(',').length===8);
+  await click('전체 해제');must(checked()==='');
+  await click('기본 항목 선택');must(checked()==='concept,keywords');
   must(document.querySelector('input[type=checkbox]').disabled);
   must(button('카카오 계정 연결').disabled&&button('테스트 발송').disabled);
   await click('메시지 미리보기');must(document.querySelector('pre').textContent.includes('합성 토픽'));
-  await click('설정 저장');must(current.settingsVersion===1&&current.settings.enabled===false);
+  must(document.querySelector('pre').textContent.includes('예시 키워드')&&!document.querySelector('pre').textContent.includes('개발용 기술요소 예시'));
+  document.querySelector('fieldset input[value=technicalComponents]').click();
+  await click('메시지 미리보기');must(document.querySelector('pre').textContent.includes('개발용 기술요소 예시'));
+  await click('기본 항목 선택');must(checked()==='concept,keywords');
+  await click('설정 저장');must(current.settingsVersion===1&&current.settings.enabled===false&&current.settings.intervalMinutes===5&&current.settings.maxTopicsPerSlot===2&&current.settings.fields.join(',')==='concept,keywords');
   current.settingsVersion=2;
   await click('설정 저장');must(button('설정 저장').disabled);
   await click('최신 설정 조회');must(!button('설정 저장').disabled);
@@ -46,6 +57,12 @@ async function qa(){
   document.querySelector('details').open=true;
   await click('오늘 미발송·확인 필요');
   must([...document.querySelectorAll('pre')].some(e=>e.textContent.includes('합성 확인 필요 토픽')&&e.textContent.includes('자동 재전송')));
+  await click('8개 전체 선택');
+  const selected=document.querySelector('fieldset input[value=mnemonic]');selected.click();
+  await click('설정 저장');
+  must(current.settings.fields.length===7&&!current.settings.fields.includes('mnemonic'));
+  await click('최신 설정 조회');must(checked().split(',').length===7&&!selected.checked);
+  must(current.settings.enabled===false&&current.settings.intervalMinutes===5&&current.settings.maxTopicsPerSlot===2);
   must(document.documentElement.scrollWidth<=window.innerWidth);
   document.getElementById('qa-result').textContent='PASS_BROWSER_QA viewport='+window.innerWidth+' scroll='+document.documentElement.scrollWidth;
  }catch(_){document.getElementById('qa-result').textContent='FAIL_BROWSER_QA';}

@@ -1,7 +1,7 @@
 'use strict';
 const assert=require('node:assert/strict'),crypto=require('node:crypto'),vm=require('node:vm'),fs=require('node:fs'),path=require('node:path');
 const core=require('./study-notification-core.js'),service=require('./study-notification-service.js'),builder=require('./build-notification-gas.cjs');
-const copy=v=>JSON.parse(JSON.stringify(v)),owner='synthetic-owner',id='synthetic-plan',date='2026-11-27',now=Date.parse(date+'T08:30:00+09:00');
+const copy=v=>JSON.parse(JSON.stringify(v)),owner='synthetic-owner',id='synthetic-plan',date='2026-11-27',now=Date.parse(date+'T08:00:00+09:00');
 const records=new Map(),store={exclusive:f=>f({get:k=>records.has(k)?copy(records.get(k)):null,list:p=>[...records].filter(([k])=>k.startsWith(p)).map(([key,value])=>({key,value:copy(value)})),commit:rs=>rs.forEach(r=>records.set(r.key,copy(r.value)))})};
 const plan={id,rounds:3,verified:true,activeRevision:1,activeHash:'a'.repeat(64),days:[{date,round:1,ids:['T0001','T0002','T0003']}]};
 const topic=tid=>tid==='T0003'?null:{topicId:tid,topicName:'Synthetic '+tid,concept:'Synthetic concept'};

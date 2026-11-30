@@ -2565,7 +2565,7 @@ button { -webkit-tap-highlight-color: transparent; }
 
       <section id="studyNotificationSettingsEntry" class="security-section" aria-labelledby="studyNotificationEntryTitle">
         <h3 id="studyNotificationEntryTitle">카카오톡 학습 알림</h3>
-        <p class="help-text">3회독 학습계획의 오늘 토픽을 나와의 채팅으로 전송합니다. 클라우드 연동 및 사용자 승인이 필요합니다.</p>
+        <p class="help-text">3회독 학습계획의 오늘 토픽을 08:00~18:00, 5분마다 최대 2개씩 나와의 채팅으로 전송합니다. 발송 항목 8개를 선택할 수 있습니다. 클라우드 연동 및 사용자 승인이 필요합니다.</p>
         <button id="studyNotificationOpenBtn" class="btn" type="button" aria-expanded="false">학습 알림 설정 열기</button>
         <p id="studyNotificationEntryStatus" class="help-text" role="status" aria-live="polite"></p>
         <div id="studyNotificationPanelHost" hidden></div>
@@ -16018,9 +16018,9 @@ if (typeof M4_REFERENCE_DEV_ENABLED !== 'undefined' && M4_REFERENCE_DEV_ENABLED)
     });
   }
   function loadAssets(){
-    if(!assets)assets=loadScript('./notification/study-notification-core.js?v=stage5-20261127','StudyNotificationCore')
-      .then(()=>loadScript('./notification/study-notification-panel.js?v=stage5-20261127','StudyNotificationPanel'))
-      .then(()=>loadScript('./notification/study-notification-client.js?v=stage5-20261127','StudyNotificationClient'))
+    if(!assets)assets=loadScript('./notification/study-notification-core.js?v=stage8b-policy-20261130','StudyNotificationCore')
+      .then(()=>loadScript('./notification/study-notification-panel.js?v=stage8b-policy-20261130','StudyNotificationPanel'))
+      .then(()=>loadScript('./notification/study-notification-client.js?v=stage8b-policy-20261130','StudyNotificationClient'))
       .catch(error=>{assets=null;throw error;});
     return assets;
   }
