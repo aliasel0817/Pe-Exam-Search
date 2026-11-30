@@ -10,7 +10,7 @@
  'use strict';
  const PLAN_NAME='제141회 정보관리 기술사 - 3회독 스케쥴링';
  function availablePlans(snapshot){
-  return (Array.isArray(snapshot?.plans)?snapshot.plans:[]).filter(p=>p&&p.name===PLAN_NAME&&p.rounds===3&&p.verified===true&&typeof p.id==='string'&&/^[A-Za-z0-9][A-Za-z0-9_.-]{1,79}$/.test(p.id));
+  return (Array.isArray(snapshot?.plans)?snapshot.plans:[]).filter(p=>p&&typeof p.name==='string'&&p.name.trim()&&Number.isInteger(p.rounds)&&p.rounds>=1&&p.rounds<=30&&p.verified===true&&typeof p.id==='string'&&/^[A-Za-z0-9][A-Za-z0-9_.-]{1,79}$/.test(p.id));
  }
  function mount(container,transport,core,options={}){
   if(!container||!transport||!core)throw Error('explicit host and transport required');
@@ -18,12 +18,12 @@
   const add=(parent,tag,text)=>{const n=el(tag,text);parent.append(n);return n;};
   const row=(label,control)=>{const n=el('label');n.append(el('span',label),control);return n;};
   const panel=el('section');panel.className='pe-notification-panel';panel.setAttribute('aria-label','카카오톡 학습 알림');
-  const css=add(panel,'style',".pe-notification-panel{font:inherit;color:inherit;max-width:680px;padding:12px;border:1px solid #aab4c2;border-radius:10px;display:grid;gap:10px}.pe-notification-panel h2,.pe-notification-panel p{margin:0}.pe-notification-panel label{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.pe-notification-panel select,.pe-notification-panel button{font:inherit;max-width:100%;min-height:36px;border:1px solid #aab4c2;border-radius:6px;padding:4px 8px}.pe-notification-panel fieldset{min-width:0;border:1px solid #aab4c2;border-radius:6px;padding:8px;display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:8px}.pe-notification-panel .actions{display:flex;gap:6px;flex-wrap:wrap}.pe-notification-panel pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:260px;overflow:auto;border:1px solid #aab4c2;border-radius:6px;padding:8px;margin:0}.pe-notification-panel progress{width:100%}.pe-notification-panel select{min-width:0}.pe-notification-panel [role=status]{overflow-wrap:anywhere}.pe-notification-panel button:disabled{opacity:.55}");
+  const css=add(panel,'style',".pe-notification-panel{font:inherit;color:inherit;max-width:680px;min-width:0;box-sizing:border-box;grid-template-columns:minmax(0,1fr);padding:12px;border:1px solid #aab4c2;border-radius:10px;display:grid;gap:10px}.pe-notification-panel h2,.pe-notification-panel p{margin:0}.pe-notification-panel label{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.pe-notification-panel select,.pe-notification-panel button{font:inherit;max-width:100%;min-height:36px;border:1px solid #aab4c2;border-radius:6px;padding:4px 8px}.pe-notification-panel fieldset{min-width:0;border:1px solid #aab4c2;border-radius:6px;padding:8px;display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:8px}.pe-notification-panel .actions{display:flex;gap:6px;flex-wrap:wrap}.pe-notification-panel pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:260px;overflow:auto;border:1px solid #aab4c2;border-radius:6px;padding:8px;margin:0}.pe-notification-panel progress{width:100%}.pe-notification-panel select{min-width:0;width:100%;box-sizing:border-box;text-overflow:ellipsis}.pe-notification-panel label{min-width:0;max-width:100%;overflow-wrap:anywhere}.pe-notification-panel fieldset label{width:auto}.pe-notification-panel [role=status]{overflow-wrap:anywhere}.pe-notification-panel button:disabled{opacity:.55}");
   add(panel,'h2','학습 알림');
   add(panel,'p',(options.demo===true?'개발 미리보기 · 합성 데이터 · 실제 발송 없음 · ':'카카오톡 나와의 채팅 · ')+core.WINDOW_LABEL+' (한국 시간) · '+core.DEFAULTS.intervalMinutes+'분마다 신규 토픽 최대 '+core.DEFAULTS.maxTopicsPerSlot+'개 · 발송 완료는 학습 완료와 별도');
   const account=add(panel,'p','카카오 계정: 확인 중');
   const state=add(panel,'p','서버 확인 중');state.setAttribute('role','status');state.setAttribute('aria-live','polite');
-  const plan=el('select');panel.append(row('3회독 학습계획',plan));
+  const plan=el('select');panel.append(row('대상 학습계획',plan));
   const enabled=el('input');enabled.type='checkbox';panel.append(row('자동 발송 사용',enabled));
   const interval=el('select');
   const fixed=add(interval,'option',core.DEFAULTS.intervalMinutes+'분');fixed.value=String(core.DEFAULTS.intervalMinutes);interval.disabled=true;
@@ -69,7 +69,7 @@
    buttons.preview.disabled=busy||!snapshot||stale||!hasPlan||typeof transport.preview!=='function';
    buttons.refresh.disabled=busy;
    historyButton.disabled=busy||!snapshot||typeof transport.history!=='function';
-   todayButton.disabled=historyButton.disabled||!snapshot?.date||!hasPlan;
+   todayButton.disabled=historyButton.disabled||!snapshot?.date||!hasPlan||dirty||!snapshot.settings||snapshot.settings.planId!==plan.value;
    historyNext.disabled=historyButton.disabled||historyOffset===null;
    buttons.pause.disabled=busy||!snapshot||stale||snapshot.settings?.enabled!==true;
    buttons.connect.disabled=busy||!snapshot||stale||connected||typeof transport.begin!=='function';
@@ -80,9 +80,11 @@
    if(!s||!Number.isSafeInteger(s.settingsVersion)||s.settingsVersion<0)throw Error('설정 응답 확인 실패');
    snapshot=s;dirty=false;stale=false;
    const list=availablePlans(s),old=s.settings||core.DEFAULTS;
-   plan.replaceChildren();const first=add(plan,'option',list.length?'학습계획 선택':'클라우드에 검증된 3회독 계획 없음');first.value='';
-   for(const p of list){const o=add(plan,'option',p.name);o.value=p.id;}
-   plan.value=list.some(p=>p.id===old.planId)?old.planId:list.length===1?list[0].id:'';
+   plan.replaceChildren();const first=add(plan,'option',list.length?'학습계획 선택':'클라우드에 검증된 계획 없음');first.value='';
+   for(const p of list){const o=add(plan,'option',p.name+' · '+p.rounds+'회독'+(p.start&&p.end?' · '+p.start+'~'+p.end:'')+(list.filter(x=>x.name===p.name&&x.rounds===p.rounds).length>1?' · '+p.id:''));o.value=p.id;}
+   // Never silently pick a different plan when a saved selection disappears.
+   const chosen=s.settings?s.settings.planId:s.defaultPlanId;
+   plan.value=list.some(p=>p.id===chosen)?chosen:(!s.settings&&!s.defaultPlanId&&list.length===1?list[0].id:'');
    enabled.checked=old.enabled===true;interval.value=String(core.DEFAULTS.intervalMinutes);order.value=old.selectionOrder;
    for(const c of checks)c.checked=old.fields.includes(c.value);
    account.textContent='카카오 계정: '+(s.account?.connected===true?'연결됨'+(s.account.refreshExpired?' · 재인증 필요':''):'미연동');
@@ -92,7 +94,7 @@
    progress.max=Number.isSafeInteger(total)&&total>0?total:1;
    progress.value=Number.isSafeInteger(done)&&done>=0?Math.min(done,progress.max):0;
    summary.textContent=Number.isSafeInteger(total)&&Number.isSafeInteger(done)?'오늘 배정 '+total+' · 발송 완료 '+done+' · 미발송 '+Math.max(0,total-done)+' · 확인 필요 '+(Number(stats.unknown)||0)+' · 거절 '+(Number(stats.rejected)||0):'오늘의 발송 현황: 실제 계획 확인 필요';
-   state.textContent=!list.length?'3회독 계획의 클라우드 동기화가 필요합니다. 기존 계획을 먼저 백업하세요.':s.schedulePolicyReady===false?'새 발송 시간·수량 설정을 저장해야 자동 발송할 수 있습니다.':s.releaseReady===true?'최신 서버 설정을 확인했습니다.':'자동 발송 활성화 조건이 충족되지 않았습니다.';
+   state.textContent=!list.length?'검증된 학습계획이 없습니다. 클라우드 동기화를 확인하세요.':s.settings&&!list.some(p=>p.id===s.settings.planId)?'저장된 대상 계획을 찾을 수 없습니다. 다른 계획을 명시적으로 선택하고 저장하세요.':s.schedulePolicyReady===false?'새 발송 시간·수량 설정을 저장해야 자동 발송할 수 있습니다.':s.releaseReady===true?'최신 서버 설정을 확인했습니다.':'자동 발송 활성화 조건이 충족되지 않았습니다.';
    updateControls();
   }
   async function perform(work){
@@ -100,7 +102,7 @@
    try{await work();}catch(_){state.textContent='요청을 완료하지 못했습니다. 최신 설정을 다시 조회하세요.';}
    finally{busy=false;updateControls();}
   }
-  function edited(){dirty=true;preview.textContent='변경된 설정을 미리보기할 수 있습니다.';updateControls();}
+  function edited(){dirty=true;preview.textContent='변경된 설정을 미리보기할 수 있습니다.';if(snapshot?.settings&&plan.value!==snapshot.settings.planId){state.textContent='대상 계획 변경: 설정 저장 후 적용됩니다. 기존 발송 이력은 유지됩니다.';}updateControls();}
   function choose(keys){for(const c of checks)c.checked=keys.includes(c.value);edited();}
   defaultsButton.onclick=()=>choose(core.DEFAULTS.fields);
   allButton.onclick=()=>choose(core.FIELDS.map(f=>f[0]));

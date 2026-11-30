@@ -23,17 +23,17 @@
   if(!matches.length)return null;
   must(matches.length===1,'duplicate plan ID');
   const r=matches[0],v={id:r[0],name:r[1],start:r[2],end:r[3],rounds:Number(r[4]),activeRevision:Number(r[5]),activeHash:r[7],dayCount:Number(r[8]),slotCount:Number(r[9]),groupCount:Number(r[10])};
-  must(typeof v.name==='string'&&v.name.length&&isDate(v.start)&&isDate(v.end)&&v.end>=v.start&&v.rounds===3&&r[12]==='ACTIVE'&&Number(r[15])===1&&int(v.activeRevision,1,Number.MAX_SAFE_INTEGER)&&hash(v.activeHash)&&int(v.dayCount,1,730)&&int(v.slotCount,0,100000)&&int(v.groupCount,0,10000),'plan not active/valid three-round revision');
+  must(typeof v.name==='string'&&v.name.length&&isDate(v.start)&&isDate(v.end)&&v.end>=v.start&&int(v.rounds,1,30)&&r[12]==='ACTIVE'&&Number(r[15])===1&&int(v.activeRevision,1,Number.MAX_SAFE_INTEGER)&&hash(v.activeHash)&&int(v.dayCount,1,730)&&int(v.slotCount,0,100000)&&int(v.groupCount,0,10000),'plan not active/valid revision');
   return v;
  }
  function verifySnapshot(meta,rows,sha){
-  must(meta&&Array.isArray(rows)&&typeof sha==='function','snapshot required');
+  must(meta&&int(meta.rounds,1,30)&&Array.isArray(rows)&&typeof sha==='function','snapshot required');
   const groupsParts=new Map(),daysParts=new Map(),keys=new Set();
   const selected=rows.filter(r=>r[0]===meta.id&&Number(r[1])===meta.activeRevision);
   must(selected.length>0&&selected.length<=10000,'missing/oversized active chunks');
   for(const r of selected){
     const kind=r[3],date=r[4],round=r[5]===''||r[5]==null?null:Number(r[5]),idx=Number(r[6]),count=Number(r[7]),payload=r[8],key=r[2];
-    must((kind==='GROUPS'&&date===''&&round===null)||(kind==='DAY'&&isDate(date)&&(round===null||int(round,1,3))),'invalid chunk metadata');
+    must((kind==='GROUPS'&&date===''&&round===null)||(kind==='DAY'&&isDate(date)&&(round===null||int(round,1,meta.rounds))),'invalid chunk metadata');
     must(int(count,1,1000)&&int(idx,0,count-1)&&key===(kind==='GROUPS'?'GROUPS:':'DAY:'+date+':')+String(idx).padStart(3,'0')&&!keys.has(key),'chunk identity invalid');
     must(typeof payload==='string'&&hash(r[9])&&sha(payload)===r[9],'chunk SHA-256 mismatch');
     const items=JSON.parse(payload);must(Array.isArray(items)&&items.every(x=>Array.isArray(x)&&x.length===2&&typeof x[0]==='string'&&typeof x[1]==='string'),'invalid chunk items');
@@ -74,15 +74,27 @@
    return rows;
   }
   const getMeta=id=>metadata(read('학습계획',PLAN_HEADERS,[2,3],10000),id);
+  const sameMeta=(m,p)=>!!m&&!!p&&['id','name','start','end','rounds','activeRevision','activeHash','dayCount','slotCount','groupCount'].every(k=>m[k]===p[k]);
   function isCurrent(_owner,p){
    if(!p)return false;
-   const m=getMeta(p.id);
-   return !!m&&m.activeRevision===p.activeRevision&&m.activeHash===p.activeHash&&m.rounds===3;
+   try{return sameMeta(getMeta(p.id),p);}catch(_){return false;}
   }
   function loadVerifiedPlan(owner,id){
    const m=getMeta(id);if(!m)return null;
    const p=verifySnapshot(m,read('학습계획일정',CHUNK_HEADERS,[4],50000),sha);
    return isCurrent(owner,p)?p:null;
+  }
+  // All ACTIVE verified plans in the existing single-owner MASTER. No fallback
+  // from a corrupt/removed saved ID. Read chunks once; recheck metadata after hashes.
+  function listVerifiedPlans(_owner){
+   const rows=read('학습계획',PLAN_HEADERS,[2,3],10000),active=rows.filter(r=>r[12]==='ACTIVE');
+   if(!active.length)return [];
+   const chunks=read('학습계획일정',CHUNK_HEADERS,[4],50000),verified=[];
+   for(const row of active){
+    try{const p=verifySnapshot(metadata(rows,row[0]),chunks,sha);verified.push(p);}catch(_){/* invalid candidate excluded */}
+   }
+   const fresh=read('학습계획',PLAN_HEADERS,[2,3],10000);
+   return verified.filter(p=>{try{return sameMeta(metadata(fresh,p.id),p);}catch(_){return false;}}).map(p=>({id:p.id,name:p.name,rounds:p.rounds,start:p.start,end:p.end,activeRevision:p.activeRevision,activeHash:p.activeHash,verified:true}));
   }
   // Editor-only discovery helper: never chooses, edits or creates a plan.
   // Check the exact name, round count, status and every active snapshot hash.
@@ -131,7 +143,7 @@
    const r=sh.getRange(matches[0].getRow(),1,1,21).getValues()[0];
    return r[0]===id&&r[20]==='Y';
   }
-  return {loadVerifiedPlan,isPlanCurrent:isCurrent,loadTopic,isTopicEligible,inspectExactPlans};
+  return {loadVerifiedPlan,isPlanCurrent:isCurrent,loadTopic,isTopicEligible,inspectExactPlans,listVerifiedPlans};
  }
  return Object.freeze({metadata,verifySnapshot,createGasReader});
 });

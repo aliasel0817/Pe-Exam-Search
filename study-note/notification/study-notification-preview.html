@@ -8,8 +8,9 @@
 'use strict';
 const core=StudyNotificationCore,panel=StudyNotificationPanel;
 const p={id:'synthetic-three-rounds',name:panel.PLAN_NAME,rounds:3,verified:true};
+const p5={id:'synthetic-five-rounds',name:'Synthetic new plan',rounds:5,verified:true};
 const copy=v=>JSON.parse(JSON.stringify(v));
-let current={date:'2026-11-27',settingsVersion:0,settings:null,plans:[p],account:{connected:false,armed:false},releaseReady:false,stats:{assigned:150,confirmed:0,unknown:0,rejected:0}};
+let current={date:'2026-11-27',settingsVersion:0,settings:null,defaultPlanId:p.id,plans:[p,p5],account:{connected:false,armed:false},releaseReady:false,stats:{assigned:150,confirmed:0,unknown:0,rejected:0}};
 const transport={
  snapshot:async()=>copy(current),
  save:async request=>{
@@ -32,6 +33,7 @@ async function qa(){
   const checked=()=>[...document.querySelectorAll('fieldset input:checked')].map(x=>x.value).join(',');
   must(document.querySelectorAll('fieldset input').length===8);
   must(checked()==='concept,keywords');
+  const planControl=document.querySelectorAll('select')[0];must(planControl.value===p.id&&[...planControl.options].some(o=>o.value===p5.id));
   must(document.querySelector('.pe-notification-panel').textContent.includes('08:00~18:00'));
   must(document.querySelectorAll('select')[1].value==='5'&&document.querySelectorAll('select')[1].disabled);
   await click('8개 전체 선택');must(checked().split(',').length===8);
@@ -63,9 +65,13 @@ async function qa(){
   must(current.settings.fields.length===7&&!current.settings.fields.includes('mnemonic'));
   await click('최신 설정 조회');must(checked().split(',').length===7&&!selected.checked);
   must(current.settings.enabled===false&&current.settings.intervalMinutes===5&&current.settings.maxTopicsPerSlot===2);
+  current.plans=[p,p5];await click('최신 설정 조회');
+  planControl.value=p5.id;planControl.dispatchEvent(new Event('change'));must(current.settings.planId===p.id);
+  await click('설정 저장');must(current.settings.planId===p5.id&&planControl.value===p5.id);
+  current.plans=[p];await click('최신 설정 조회');must(planControl.value===''&&button('설정 저장').disabled);
   must(document.documentElement.scrollWidth<=window.innerWidth);
   document.getElementById('qa-result').textContent='PASS_BROWSER_QA viewport='+window.innerWidth+' scroll='+document.documentElement.scrollWidth;
- }catch(_){document.getElementById('qa-result').textContent='FAIL_BROWSER_QA';}
+ }catch(e){document.getElementById('qa-result').textContent='FAIL_BROWSER_QA '+e.stack+' viewport='+window.innerWidth+' scroll='+document.documentElement.scrollWidth;}
 }
 if(location.search==='?qa=1')qa();
 })();

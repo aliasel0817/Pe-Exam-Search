@@ -194,21 +194,21 @@
   // delivery ledger remains authoritative; unknown/rejected are never retried.
   function unconfirmedToday(store,owner,plan,date,offset=0,limit=20,lookup){
     checkOwner(owner);
-    must(plan?.verified===true&&plan.rounds===3&&typeof plan.id==='string','verified assignment required');
+    must(plan?.verified===true&&Number.isInteger(plan.rounds)&&plan.rounds>=1&&plan.rounds<=30&&typeof plan.id==='string','verified assignment required');
     must(Number.isSafeInteger(offset)&&offset>=0&&Number.isSafeInteger(limit)&&limit>=1&&limit<=25,'invalid history page');
     const day=plan.days.find(d=>d.date===date);
     if(!day)return {date,total:0,rows:[],nextOffset:null,scope:'unconfirmed-today'};
     must(Array.isArray(day.ids)&&new Set(day.ids).size===day.ids.length,'invalid assignment');
     return store.exclusive(tx=>{
-      const prior=new Map(),current=new Map();
+      const prior=new Map(),current=new Map(),otherToday=new Map();
       for(const j of listJobs(tx,owner)){
-        if(j.planId!==plan.id)continue;
+        if(j.planId!==plan.id){if(j.date===date)otherToday.set(j.topicId,j);continue;}
         if(j.date===date)current.set(j.topicId,j);
         else if(j.round===day.round)prior.set(j.topicId,j);
       }
       const remaining=[];
       for(const topicId of day.ids){
-        const j=current.get(topicId),old=prior.get(topicId);
+        const j=current.get(topicId),old=prior.get(topicId)||otherToday.get(topicId);
         if(j&&j.round===day.round){
           const parts=readParts(tx,j),states=parts.map(r=>r.value.state);
           const status=states.some(s=>s==='unknown'||s==='sending')?'unknown':states.includes('rejected')?'rejected':states.every(s=>s==='confirmed')?'confirmed':'pending';

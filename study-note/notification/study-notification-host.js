@@ -14,23 +14,25 @@
   must(config&&typeof config.ownerId==='string'&&config.ownerId.length>0&&typeof config.targetPlanId==='string'&&/^[A-Za-z0-9][A-Za-z0-9_.-]{1,79}$/.test(config.targetPlanId),'explicit owner and target plan required');
   for(const name of ['verifySignedRequest','now','releaseApproved','createProvider'])must(typeof deps?.[name]==='function','trusted host dependency required: '+name);
   must(deps.store&&typeof deps.store.exclusive==='function'&&deps.reader,'trusted store/reader required');
-  const owner=config.ownerId,id=config.targetPlanId;
-  let activeTx=null,cachedPlan=undefined;
+  const owner=config.ownerId,defaultId=config.targetPlanId;
+  must(typeof deps.reader.listVerifiedPlans==='function','verified plan catalog required');
+  let activeTx=null;const cachedPlans=new Map();
   // One outer script lock for all journal and private vault actions.
   // Nested service calls reuse the current transaction; never acquire it again.
   const store={exclusive(work){
    if(activeTx)return work(activeTx);
    return deps.store.exclusive(tx=>{
-    activeTx=tx;cachedPlan=undefined;
-    try{return work(tx);}finally{activeTx=null;cachedPlan=undefined;}
+    activeTx=tx;cachedPlans.clear();
+    try{return work(tx);}finally{activeTx=null;cachedPlans.clear();}
    });
   }};
-  function plan(){
-   if(cachedPlan===undefined){
-    const p=deps.reader.loadVerifiedPlan(owner,id);
-    cachedPlan=p?.verified===true&&p.id===id&&p.name===NAME&&p.rounds===3?p:null;
+  function selectedId(){return service.readSettings(store,owner).settings?.planId||defaultId;}
+  function plan(id=selectedId()){
+   if(!cachedPlans.has(id)){
+    let p=null;try{p=deps.reader.loadVerifiedPlan(owner,id);}catch(_){/* fail closed */}
+    cachedPlans.set(id,p?.verified===true&&p.id===id&&Number.isInteger(p.rounds)&&p.rounds>=1&&p.rounds<=30?p:null);
    }
-   return cachedPlan;
+   return cachedPlans.get(id);
   }
   function current(p){return !!p&&deps.reader.isPlanCurrent(owner,p)===true;}
   function approved(target){
@@ -46,28 +48,32 @@
    return ctx;
   }
   function snapshot(ctx){
-   const p=plan(),r=service.readSettings(store,owner),account=provider.status(ctx),date=core.kst(deps.now()).date;
+   const r=service.readSettings(store,owner),p=plan(),account=provider.status(ctx),date=core.kst(deps.now()).date;
+   const plans=deps.reader.listVerifiedPlans(owner),selectedPlanReady=current(p);
    const day=p?.days.find(d=>d.date===date),stats=service.status(store,owner,date,day||{round:null,ids:[]});
-   const ready=approved(owner)&&account.connected&&!account.refreshExpired;
+   const ready=deps.releaseApproved(owner)===true&&account.connected&&!account.refreshExpired&&plans.length>0;
    const now=deps.now(),{start,end}=core.windowBounds(date);
    const candidate=Math.max(now,start,service.nextEligible(store,owner)||0);
    const schedulePolicyReady=!r.settings||core.isOperatingSchedule(r.settings);
-   const nextCheckAt=ready&&schedulePolicyReady&&account.armed===true&&r.settings?.enabled===true&&day?.ids.length>stats.confirmed&&candidate<end?candidate:null;
+   const nextCheckAt=ready&&selectedPlanReady&&schedulePolicyReady&&account.armed===true&&r.settings?.enabled===true&&day?.ids.length>stats.confirmed&&candidate<end?candidate:null;
    const lastTest=activeTx.get(testKey(date));
    const testReady=testApproved(owner)&&account.connected&&!account.refreshExpired&&now>=start&&now<end&&(!lastTest||lastTest.state==='not-attempted');
-   return {date,nextCheckAt,testReady,schedulePolicyReady,settingsVersion:r.version,settings:r.settings,plans:p&&current(p)?[{id:p.id,name:p.name,rounds:p.rounds,verified:true}]:[],
+   return {date,nextCheckAt,testReady,schedulePolicyReady,settingsVersion:r.version,settings:r.settings,defaultPlanId:defaultId,selectedPlanReady,plans,
     account,releaseReady:ready,
-    stats:p&&current(p)&&r.settings?.planId===id?{assigned:day?.ids.length||0,confirmed:stats.confirmed,pending:stats.pending,unknown:stats.unknown,rejected:stats.rejected}:null};
+    stats:p&&selectedPlanReady&&r.settings?.planId===p.id?{assigned:day?.ids.length||0,confirmed:stats.confirmed,pending:stats.pending,unknown:stats.unknown,rejected:stats.rejected}:null};
   }
   function save(ctx,data){
    must(data&&Number.isSafeInteger(data.expectedVersion),'expected settings version required');
    const s=core.cleanSettings(data.settings),old=service.readSettings(store,owner);
    if(old.version!==data.expectedVersion)return {ok:false,reason:'settings-conflict',version:old.version};
-   must(s.planId===id||(!s.enabled&&s.planId===old.settings?.planId),'wrong plan ID');
+   const requested=plan(s.planId);
+   // An invalid or deleted selection can always be paused; choosing a different
+   // plan requires a fresh exact verified ACTIVE snapshot, even when disabled.
+   must(current(requested)||(!s.enabled&&s.planId===old.settings?.planId),'verified plan required');
    if(s.enabled){
     must(core.isOperatingSchedule(s),'current five-minute two-topic schedule required');
     const status=provider.status(ctx);
-    must(approved(owner)&&status.connected&&!status.refreshExpired,'enable gate not ready');
+    must(deps.releaseApproved(owner)===true&&current(requested)&&status.connected&&!status.refreshExpired,'enable gate not ready');
    }
    // Disarm before changing settings. A failed save cannot leave the prior
    // transport armed against a partially changed configuration.
@@ -82,8 +88,8 @@
    return result;
   }
   function preview(data){
-   const s=core.cleanSettings(data),p=plan();
-   must(s.planId===id&&current(p),'verified plan required');
+   const s=core.cleanSettings(data),p=plan(s.planId);
+   must(current(p),'verified plan required');
    const today=core.kst(deps.now()).date,day=p.days.find(d=>d.date===today);
    if(!day?.ids.length)return {parts:[],reason:'no-scheduled-topic'};
    const tid=day.ids[0],topic=deps.reader.loadTopic(owner,tid);
@@ -146,7 +152,7 @@
   // scheduler may call this method. No manual arbitrary-message endpoint.
   function tick(){
    return service.runTick(store,owner,{now:deps.now,scheduleAllowed:core.isOperatingSchedule,ready:target=>approved(target)&&provider.ready(target),
-    loadVerifiedPlan:(target,planId)=>target===owner&&planId===id?plan():null,
+    loadVerifiedPlan:(target,planId)=>target===owner&&planId===selectedId()?plan(planId):null,
     isPlanCurrent:(target,p)=>target===owner&&current(p),
     loadTopic:(target,tid)=>target===owner?deps.reader.loadTopic(owner,tid):null,
     isTopicEligible:(target,tid)=>target===owner&&deps.reader.isTopicEligible(owner,tid)===true,

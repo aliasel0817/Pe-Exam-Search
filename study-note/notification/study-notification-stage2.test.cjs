@@ -70,7 +70,8 @@ const chunk=(kind,date,round,entries)=>{const payload=JSON.stringify(entries);re
 const chunks=[chunk('GROUPS','',null,canonical.groups),...canonical.days.map(d=>chunk('DAY',d.date,d.round,d.entries))];
 const meta=reader.metadata([prow],id);
 assert.equal(reader.metadata([],id),null);
-assert.throws(()=>reader.metadata([[...prow.slice(0,4),5,...prow.slice(5)]],id));
+assert.throws(()=>reader.metadata([[...prow.slice(0,4),31,...prow.slice(5)]],id));
+assert.equal(reader.metadata([[...prow.slice(0,4),5,...prow.slice(5)]],id).rounds,5);
 const verified=reader.verifySnapshot(meta,chunks,sha);
 assert.equal(verified.verified,true);assert.equal(verified.days[1].ids[0],'T0001');
 assert.throws(()=>reader.verifySnapshot(meta,chunks.slice(0,-1),sha));

@@ -80,6 +80,16 @@ var PN4Dedicated=(function(){
   must(master!==target&&!p.getProperty('PE_NOTIFICATION_STORE_MANIFEST'),'distinct unmodified journal required');
   return {p,get,master,target};
  }
+ // Read the saved selection without changing the original bootstrap property.
+ function inspectSelection(c,reader,date,owner,seed){
+  const saved=owner?StudyNotificationServiceFactory(StudyNotificationCore).readSettings(StudyNotificationGasStore.create(()=>StudyNotificationGasStore.activeId(c.p,c.master)),owner).settings:null;
+  const effective=saved?.planId||seed;
+  const name=StudyNotificationHostFactory(StudyNotificationCore,StudyNotificationServiceFactory(StudyNotificationCore)).NAME;
+  const initial=reader.inspectExactPlans(owner,name,seed,date);
+  if(!effective)return {...initial,effectivePlanId:null};
+  const selected=reader.listVerifiedPlans(owner).find(p=>p.id===effective);
+  return {...initial,configuredPlanVerified:!!selected,effectivePlanId:effective};
+ }
  function readiness(){
   preflight();const c=disabledContext();
   const keys=['OWNER_ID','TARGET_PLAN_ID','STATE_SECRET','RELAY_SECRET','KAKAO_CLIENT_ID','KAKAO_CLIENT_SECRET','KAKAO_APP_ID','KAKAO_REDIRECT_URI','LINK_URL','DAILY_BUDGET','MONTHLY_BUDGET'];
@@ -95,8 +105,7 @@ var PN4Dedicated=(function(){
   check('DAILY_BUDGET',Number.isSafeInteger(day)&&day>=1&&day<=30000);
   check('MONTHLY_BUDGET',Number.isSafeInteger(month)&&month>=1&&month<=3000000&&(!read('DAILY_BUDGET')||month>=day));
   const reader=StudyNotificationPlanReader.createGasReader(c.master),date=StudyNotificationCore.kst(Date.now()).date;
-  const name=StudyNotificationHostFactory(StudyNotificationCore,StudyNotificationServiceFactory(StudyNotificationCore)).NAME;
-  const plans=reader.inspectExactPlans(read('OWNER_ID'),name,read('TARGET_PLAN_ID'),date);
+  const plans=inspectSelection(c,reader,date,read('OWNER_ID'),read('TARGET_PLAN_ID'));
   const result={ok:true,readOnly:true,date,plans,missingProperties:missing,invalidProperties:invalid,configurationComplete:missing.length===0&&invalid.length===0&&plans.configuredPlanVerified,actualOAuthVerified:false,actualRelayVerified:false,sendFlagsDisabled:true};
   console.log(JSON.stringify(result));return result;
  }
@@ -106,11 +115,10 @@ var PN4Dedicated=(function(){
   const reader=StudyNotificationPlanReader.createGasReader(c.master);
   const configured=c.p.getProperty('PE_NOTIFICATION_TARGET_PLAN_ID')||'';
   const owner=c.p.getProperty('PE_NOTIFICATION_OWNER_ID')||'';
-  const name=StudyNotificationHostFactory(StudyNotificationCore,StudyNotificationServiceFactory(StudyNotificationCore)).NAME;
-  const verified=reader.inspectExactPlans(owner,name,configured,date);
-  must(verified.exactActiveCount===1&&verified.verifiedCount===1&&verified.verificationFailures===0,'exact unique plan verification required');
-  must(!configured||verified.configuredPlanVerified,'configured plan mismatch');
-  const plan=reader.loadVerifiedPlan(owner,verified.candidates[0].planId);
+  const verified=inspectSelection(c,reader,date,owner,configured);
+  if(verified.effectivePlanId)must(verified.configuredPlanVerified,'configured plan mismatch');
+  else must(verified.exactActiveCount===1&&verified.verifiedCount===1&&verified.verificationFailures===0,'exact unique plan verification required');
+  const plan=reader.loadVerifiedPlan(owner,verified.effectivePlanId||verified.candidates[0].planId);
   must(plan&&reader.isPlanCurrent(owner,plan),'plan changed');
   const estimate=StudyNotificationWorkload.analyzeDay(plan,date,id=>reader.loadTopic(owner,id));
   must(reader.isPlanCurrent(owner,plan),'plan changed during estimate');

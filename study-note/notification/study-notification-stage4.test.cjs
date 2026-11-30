@@ -62,7 +62,7 @@ let testApproved=false,calls=0,armed=false;
 const plan={id,name:hostFactory.NAME,verified:true,rounds:3,activeRevision:1,activeHash:'a'.repeat(64),days:[{date:'2026-11-27',round:1,ids:['T0001']}]};
 const h=hostFactory.create({ownerId:owner,targetPlanId:id},{store,now:()=>n,releaseApproved:()=>false,testApproved:()=>testApproved,
  verifySignedRequest:x=>x==='verified'?{verified:true,ownerId:owner,sessionBinding:'synthetic'}:null,
- reader:{loadVerifiedPlan:()=>plan,isPlanCurrent:()=>true,loadTopic:()=>({topicId:'T0001',topicName:'synthetic'}),isTopicEligible:()=>true},
+ reader:{listVerifiedPlans:()=>[plan],loadVerifiedPlan:(_o,pid)=>pid===plan.id?plan:null,isPlanCurrent:()=>true,loadTopic:()=>({topicId:'T0001',topicName:'synthetic'}),isTopicEligible:()=>true},
  createProvider:bridge=>({status:()=>({connected:true,armed,refreshExpired:false}),arm:(_ctx,on)=>{armed=on;},ready:()=>false,sendTest:(_ctx,_deadline,guard)=>{assert.equal(bridge.assertLocked(),true);assert.equal(guard(),true);calls++;return {httpStatus:200,body:{result_code:0}};}})});
 const call=(a,d)=>h.dispatch(a,'verified',d);
 assert.equal(call('snapshot').testReady,false);

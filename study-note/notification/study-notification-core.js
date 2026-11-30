@@ -69,7 +69,7 @@
   }
   function roundKey(ownerId,planId,round,topicId){
     requireValue(typeof ownerId==='string'&&ownerId.length>0,'owner required');
-    requireValue(PLAN.test(planId||'')&&integer(round,1,3)&&TOPIC.test(topicId||''),'invalid round identity');
+    requireValue(PLAN.test(planId||'')&&integer(round,1,30)&&TOPIC.test(topicId||''),'invalid round identity');
     return key(ownerId,planId,round,topicId);
   }
   function stableRank(str){
@@ -89,7 +89,7 @@
     requireValue(typeof owner==='string'&&owner.length>0,'owner required');
     requireValue(Array.isArray(input.records)&&Array.isArray(input.claimedSlotKeys),'durable history required');
     const plan=input.plan;
-    if(!plan||plan.verified!==true||plan.id!==s.planId||plan.rounds!==3||
+    if(!plan||plan.verified!==true||plan.id!==s.planId||!integer(plan.rounds,1,30)||
       !integer(plan.activeRevision,1,Number.MAX_SAFE_INTEGER)||!HASH.test(plan.activeHash||'')||
       !Array.isArray(plan.days))return empty('plan-unavailable');
     const days=plan.days.filter(d=>d&&d.date===slot.date);
@@ -99,19 +99,21 @@
     if(!Array.isArray(day.ids)||!day.ids.every(id=>typeof id==='string'&&TOPIC.test(id))||
       new Set(day.ids).size!==day.ids.length)return empty('invalid-schedule');
     if(day.ids.length===0)return empty('no-topics');
-    if(!integer(day.round,1,3))return empty('invalid-schedule');
+    if(!integer(day.round,1,plan.rounds))return empty('invalid-schedule');
     // Interval changes do not create a second claim for an identical wall-clock minute.
     // The adapter also enforces an atomic next-eligible-at rule across settings revisions.
     const slotKey=key(owner,s.planId,slot.date,slot.scheduledMinute);
     if(input.claimedSlotKeys.includes(slotKey))return empty('slot-already-claimed',{slotKey});
     const daySeen=new Set(),roundSeen=new Set();
     for(const row of input.records){
-      if(!row||row.ownerId!==owner||row.planId!==s.planId)continue;
-      requireValue(isDate(row.date)&&integer(row.round,1,3)&&TOPIC.test(row.topicId||''),'invalid persisted identity');
+      if(!row||row.ownerId!==owner)continue;
+      requireValue(isDate(row.date)&&integer(row.round,1,30)&&TOPIC.test(row.topicId||''),'invalid persisted identity');
       // Every durable reservation blocks a new allocation, even partial/unknown/failed.
       // Confirmed retryable failures resume the original persisted parts, not a new reservation.
       if(row.date===slot.date)daySeen.add(row.topicId);
-      if(row.round===day.round)roundSeen.add(row.topicId);
+        // A plan switch must not allocate a topic already reserved today. Round
+        // dedupe remains per plan, retaining its entire prior history.
+      if(row.planId===s.planId&&row.round===day.round)roundSeen.add(row.topicId);
     }
     const available=day.ids.filter(id=>!daySeen.has(id)&&!roundSeen.has(id));
     if(s.selectionOrder==='random')available.sort((a,b)=>{

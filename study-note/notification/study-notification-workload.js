@@ -41,7 +41,7 @@
    remainingTopics:counts.size-completed,complete:completed===counts.size};
  }
  function analyzeDay(plan,date,loadTopic,options={}){
-  must(plan?.verified===true&&plan.rounds===3&&/^[a-f0-9]{64}$/.test(plan.activeHash||'')&&
+  must(plan?.verified===true&&Number.isInteger(plan.rounds)&&plan.rounds>=1&&plan.rounds<=30&&/^[a-f0-9]{64}$/.test(plan.activeHash||'')&&
    Number.isSafeInteger(plan.activeRevision)&&plan.activeRevision>0&&Array.isArray(plan.days),'verified active plan required');
   must(typeof date==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(date)&&
    Number.isFinite(Date.parse(date+'T00:00:00Z'))&&new Date(date+'T00:00:00Z').toISOString().slice(0,10)===date,'date required');
@@ -49,7 +49,7 @@
   const days=plan.days.filter(d=>d.date===date);must(days.length<=1,'duplicate schedule date');
   const day=days[0]||{date,round:null,ids:[]};
   must(Array.isArray(day.ids)&&day.ids.every(id=>/^T\d{4}$/.test(id))&&new Set(day.ids).size===day.ids.length&&
-   (!day.ids.length||[1,2,3].includes(day.round)),'invalid daily assignment');
+   (!day.ids.length||(Number.isInteger(day.round)&&day.round>=1&&day.round<=plan.rounds)),'invalid daily assignment');
   const base=core.cleanSettings({...core.DEFAULTS,...options,planId:plan.id,enabled:true,fields:[]});
   const slots=core.slotAt(core.windowBounds(date).start,base.intervalMinutes).total;
   const result={readOnly:true,date,round:day.round,assigned:day.ids.length,eligible:0,unavailable:0,
