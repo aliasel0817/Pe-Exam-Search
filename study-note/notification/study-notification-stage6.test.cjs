@@ -51,7 +51,53 @@ assert.equal(JSON.stringify(privateSheet.data()),before);assert.equal(JSON.strin
 assert.throws(()=>gas.StudyNotificationGasStore.create(qaId).exclusive(()=>true),/not notification-only/);
 assert.throws(()=>gas.StudyNotificationGasStore.createQa(privateId).exclusive(()=>true),/not notification-only/);
 assert.equal(locked,false);
+// Full signed route: actual bridge code -> actual dedicated doPost -> actual
+// private journal/reader/host. Only transport and Google services are mocked.
+const writesBeforeRelay=writes;
+const relay=require('./study-notification-relay.js'),owner='synthetic-owner';
+const relaySecret='a'.repeat(64),mac=(v,k)=>crypto.createHmac('sha256',k).update(v).digest('hex');
+const authProps={OWNER_ID:owner,TARGET_PLAN_ID:canonical.id,STATE_SECRET:'b'.repeat(64),RELAY_SECRET:relaySecret,
+ KAKAO_CLIENT_ID:'synthetic-client',KAKAO_CLIENT_SECRET:'synthetic-secret',KAKAO_APP_ID:'12345',
+ KAKAO_REDIRECT_URI:'https://aliasel0817.github.io/Pe-Exam-Search/study-note/notification/kakao-callback.html',
+ LINK_URL:'https://aliasel0817.github.io/Pe-Exam-Search/study-note/study-note.html',DAILY_BUDGET:'600',MONTHLY_BUDGET:'18600'};
+for(const [k,v] of Object.entries(authProps))props.set('PE_NOTIFICATION_'+k,v);
+assert.equal(gas.notificationStagingReadiness().configurationComplete,true);
+gas.Utilities.computeHmacSha256Signature=(v,k)=>[...Buffer.from(mac(v,k),'hex')];
+gas.ContentService={MimeType:{JSON:'json'},createTextOutput:text=>({text,setMimeType(){return this}})};
+let realProviderCalls=0;gas.UrlFetchApp={fetch(){realProviderCalls++;throw Error('provider network forbidden')}};
+const sender=relay.create({owner,now:()=>Date.now(),nonce:()=>sha(crypto.randomUUID()),mac:v=>mac(v,relaySecret),consume:()=>false});
+const post=req=>JSON.parse(gas.doPost({postData:{contents:JSON.stringify(req)}}).text);
+const binding=sha('synthetic-device-binding'),req=sender.request('snapshot',binding,{});
+assert.deepEqual(post(req),{ok:false});
+const ledgerKey='PE_NOTIFICATION_RELAY_NONCES';assert.equal(props.has(ledgerKey),false);
+props.set('PE_NOTIFICATION_HTTP_APPROVED','YES');
+assert.deepEqual(post({...req,mac:'0'.repeat(64)}),{ok:false});assert.equal(props.has(ledgerKey),false);
+assert.deepEqual(post({...req,owner:'other'}),{ok:false});assert.equal(props.has(ledgerKey),false);
+const good=sender.verifyResponse(req,post(req));assert.equal(good.defaultPlanId,canonical.id);
+assert.equal(good.selectedPlanReady,true);assert.equal(good.releaseReady,false);assert.equal(good.account.connected,false);
+assert.deepEqual(post(req),{ok:false});assert.equal(realProviderCalls,0);
+const mainProps=new Map(Object.entries({PE_NOTIFICATION_BRIDGE_ENABLED:'YES',PE_NOTIFICATION_OWNER_ID:owner,
+ PE_NOTIFICATION_OWNER_GOOGLE_SUB:'synthetic-sub',PE_NOTIFICATION_RELAY_SECRET:relaySecret,
+ PE_NOTIFICATION_RELAY_URL:'https://script.google.com/macros/s/SYNTHETIC/exec','device-key':'synthetic-device-key'}));
+let mainLocked=false,bridgeFetches=0,returnBody=null;
+const mainGas={PropertiesService:{getScriptProperties:()=>({getProperty:k=>mainProps.get(k)||null,setProperty:(k,v)=>mainProps.set(k,v)})},
+ LockService:{getScriptLock:()=>({tryLock(){if(mainLocked)return false;mainLocked=true;return true},releaseLock(){mainLocked=false}})},
+ Utilities:gas.Utilities,securityDeviceKeyPropertyName_:()=> 'device-key',
+ UrlFetchApp:{fetch(url,options){bridgeFetches++;if(url.startsWith('https://script.google.com/')){
+  returnBody=post(JSON.parse(options.payload));return {getResponseCode:()=>302,getHeaders:()=>({Location:'https://script.googleusercontent.com/macros/echo?synthetic'})};
+ }assert.equal(options.method,'get');return {getResponseCode:()=>200,getContentText:()=>JSON.stringify(returnBody)}}}};
+vm.createContext(mainGas);vm.runInContext(builder.combine(builder.bridge),mainGas);
+const verified={auth:{status:'ACTIVE',deviceId:'synthetic-device',googleSub:'synthetic-sub'},data:{}};
+const env={auth:{deviceId:'synthetic-device',timestamp:String(Date.now()),nonce:'synthetic-final-nonce-00001'}};
+assert.throws(()=>mainGas.PN4_verifiedNotificationPost_('notificationsnapshot',{...verified,auth:{...verified.auth,googleSub:'other'}},env));assert.equal(bridgeFetches,0);
+const connected=mainGas.PN4_verifiedNotificationPost_('notificationsnapshot',verified,env);
+assert.equal(connected.notificationResult.selectedPlanReady,true);assert.equal(bridgeFetches,2);
+assert.throws(()=>mainGas.PN4_verifiedNotificationPost_('notificationsnapshot',verified,env));assert.equal(bridgeFetches,2);
+props.set('PE_NOTIFICATION_HTTP_APPROVED','NO');assert.equal(realProviderCalls,0);
+assert.equal(writes,writesBeforeRelay); // no journal mutation during relay checks
+assert.equal(JSON.stringify(privateSheet.data()),before);assert.equal(JSON.stringify(planSheet.data()),planBefore);
 console.log('PASS: Stage 6 exact plan discovery, configuration redaction, disabled one-shot QA, isolation and durable replay (simulated GAS)');
+console.log('PASS: full bridge to dedicated doPost with actual HMAC, persistent replay claims, owner check, disabled release and no provider calls');
 if(process.argv[2]){
  const original=fs.readFileSync(process.argv[2],'utf8'),hash=process.argv[3],patched=builder.patchMain(original,hash);
  assert.equal(sha(original),hash);

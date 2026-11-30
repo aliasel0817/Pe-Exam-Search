@@ -21,7 +21,7 @@ function fixture(overrides={}){
   if(r.url.endsWith('/user/unlink'))return {httpStatus:200,body:{id:account}};
   throw Error('unexpected URL');
  };
- const deps={now:()=>now,randomState:()=>sha('synthetic-state-'+(++seq)),sha256:sha,request,sleep:ms=>{now+=ms;},approved:()=>approved,assertLocked:()=>locked,vault:{read:()=>value&&copy(value),write:(_id,v)=>{value=copy(v);}}};
+ const deps={now:()=>now,randomState:()=>sha('synthetic-state-'+(++seq)),sha256:sha,request,sleep:ms=>{now+=ms;},approved:()=>approved,testApproved:()=>approved,assertLocked:()=>locked,vault:{read:()=>value&&copy(value),write:(_id,v)=>{value=copy(v);}}};
  const api=kakao.create({...config,...overrides},deps);
  function startAuth(){return new URL(api.begin(ctx).authorizationUrl).searchParams.get('state');}
  function finishAuth(){return api.finish(ctx,{state:startAuth(),code:'synthetic-code'});}
@@ -67,6 +67,14 @@ f.setNow(end);assert.equal(f.api.sendSelf(config.ownerId,'late',end+60000,()=>tr
 assert.equal(f.sendCalls().length,3);
 const disconnected=f.api.disconnect(ctx);assert.equal(disconnected.connected,false);assert.equal(f.vault().token,null);assert.equal(f.api.ready(config.ownerId),false);
 f.setAccount(999);assert.equal(f.finishAuth().reason,'account-or-consent-mismatch');
+const fixedTest=fixture();fixedTest.connect();
+assert.equal(fixedTest.api.sendTest(ctx,end,()=>true,'T0002').notAttempted,true);
+fixedTest.approve(true);assert.throws(()=>fixedTest.api.sendTest(ctx,end,()=>true,'T0002&x=bad'),/invalid test/);
+assert.equal(fixedTest.api.sendTest(ctx,end,()=>true,'T0002').body.result_code,0);
+const fixedPayload=JSON.parse(new URLSearchParams(fixedTest.sendCalls()[0].body).get('template_object'));
+assert.equal(fixedPayload.link.web_url,config.linkUrl+'?topicId=T0002');assert.equal(fixedPayload.link.mobile_web_url,fixedPayload.link.web_url);
+assert.equal(fixedTest.api.status(ctx).armed,false);assert.equal(fixedTest.sendCalls().length,1);
+fixedTest.setNow(end);assert.equal(fixedTest.api.sendTest(ctx,end+60000,()=>true,'T0002').notAttempted,true);assert.equal(fixedTest.sendCalls().length,1);
 const denied=fixture();denied.setConsent(false);assert.equal(denied.finishAuth().reason,'account-or-consent-mismatch');
 const expired=fixture();const st=expired.startAuth();expired.setNow(start+600001);assert.throws(()=>expired.api.finish(ctx,{state:st,code:'x'}),/expired/);
 const quota=fixture({dailyBudget:4,monthlyBudget:10});quota.connect();quota.approve(true);quota.api.arm(ctx,true);

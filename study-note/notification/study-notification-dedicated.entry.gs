@@ -7,9 +7,10 @@ var PN4Dedicated=(function(){
  function cfg(){
   const p=PropertiesService.getScriptProperties(),get=k=>StudyNotificationRelayGas.requireProp(p,k);
   must(p.getProperty('PE_NOTIFICATION_PROJECT_MODE')==='DEDICATED_NOTIFICATION','dedicated project required');
+  must(ScriptApp.getScriptId()===get('EXPECTED_SCRIPT_ID'),'script project mismatch');
   return {p,get,owner:get('OWNER_ID')};
  }
- function host(c,verified){
+ function host(c,verified,scheduled=false){
   const source=c.get('MASTER_ID');
   // The identity object exists only inside this server invocation.
   const marker=Object.freeze({});
@@ -18,7 +19,7 @@ var PN4Dedicated=(function(){
      store:StudyNotificationGasStore.create(()=>StudyNotificationGasStore.activeId(c.p,source)),
      reader:StudyNotificationPlanReader.createGasReader(source),
      now:()=>Date.now(),
-     releaseApproved:owner=>owner===c.owner&&c.p.getProperty('PE_NOTIFICATION_RELEASE_APPROVED')==='YES',
+     releaseApproved:owner=>owner===c.owner&&c.p.getProperty('PE_NOTIFICATION_RELEASE_APPROVED')==='YES'&&(!scheduled||c.p.getProperty('PE_NOTIFICATION_SCHEDULER_APPROVED')==='YES'),
      testApproved:owner=>owner===c.owner&&c.p.getProperty('PE_NOTIFICATION_TEST_APPROVED')==='YES',
      createProvider:StudyNotificationKakaoGas.create,
      verifySignedRequest:request=>verified&&request===marker?verified.ctx:null
@@ -47,11 +48,16 @@ var PN4Dedicated=(function(){
   }
  }
  function tick(){
+  if(!StudyNotificationCore.slotAt(Date.now(),StudyNotificationCore.DEFAULTS.intervalMinutes).inWindow)return {reason:'outside-window'};
   const c=cfg();
   if(c.p.getProperty('PE_NOTIFICATION_RELEASE_APPROVED')!=='YES'||
      c.p.getProperty('PE_NOTIFICATION_SCHEDULER_APPROVED')!=='YES')return {reason:'disabled'};
-  if(!StudyNotificationCore.slotAt(Date.now(),StudyNotificationCore.DEFAULTS.intervalMinutes).inWindow)return {reason:'outside-window'};
-  return host(c,null).host.tick();
+  let runtime,ticket;
+  try{runtime=StudyNotificationRuntime.gas(c.p);ticket=runtime.reserve();}catch(_){return {reason:'runtime-ledger-held'};}
+  if(!ticket.ok)return {reason:ticket.reason};
+  let result;
+  try{result=host(c,null,true).host.tick(ticket.deadline);}catch(_){result={reason:'tick-held'};}
+  try{return {...result,runtime:runtime.finish(ticket)};}catch(_){return {...result,runtimeReceipt:'held'};}
  }
  // Editor-only read-only preflight. The actual private workbook is created
  // separately and must be explicitly adopted; never create a duplicate.
@@ -177,7 +183,10 @@ var PN4Dedicated=(function(){
 function doPost(e){return PN4Dedicated.post(e);}
 function doGet(){return ContentService.createTextOutput('{"ok":false}').setMimeType(ContentService.MimeType.JSON);}
 // Explicit editor-run only; installable trigger must be separately approved.
-function notificationScheduledTick(){return PN4Dedicated.tick();}
+function notificationScheduledTick(){
+ // Only aggregate counters/status, never topic text, token, owner or request.
+ const result=PN4Dedicated.tick();console.log(JSON.stringify(result));return result;
+}
 function initializeNotificationPrivateJournal(){return PN4Dedicated.initializeJournal();}
 
 function compactNotificationPrivateJournal(){return PN4Dedicated.compact();}

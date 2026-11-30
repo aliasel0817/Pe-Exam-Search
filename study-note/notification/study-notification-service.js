@@ -75,6 +75,8 @@
       const result={reason:'disabled',attempted:0,confirmedParts:0,held:0,reserved:0};
       if(!record?.settings?.enabled)return result;
       const settings=core.cleanSettings(record.settings),now=deps.now();
+      const cutoff=Number.isSafeInteger(deps.executionDeadline)?deps.executionDeadline:Infinity;
+      if(now>=cutoff)return {...result,reason:'runtime-deadline'};
       if(typeof deps.scheduleAllowed==='function'&&deps.scheduleAllowed(settings)!==true)return {...result,reason:'schedule-settings-required'};
       const slot=core.slotAt(now,settings.intervalMinutes);
       if(!slot.inWindow)return {...result,reason:'outside-window'};
@@ -87,7 +89,7 @@
       const proposal=core.proposeSlot({settings,now,ownerId:owner,plan,records:jobs,claimedSlotKeys:last?[last.claimedKey]:[]});
       if(!['ready','nothing-to-send'].includes(proposal.reason))return {...result,reason:proposal.reason};
       const day=plan.days.find(d=>d.date===slot.date);
-      const deadline=Date.parse(slot.date+'T00:00:00+09:00')+Math.min(core.END,slot.scheduledMinute+settings.intervalMinutes)*60000;
+      const deadline=Math.min(cutoff,Date.parse(slot.date+'T00:00:00+09:00')+Math.min(core.END,slot.scheduledMinute+settings.intervalMinutes)*60000);
       if(deps.isPlanCurrent(owner,plan)!==true)return {...result,reason:'plan-changed'};
       // Only current day's still-assigned pending jobs may resume.
       const due=jobs.filter(j=>j.planId===settings.planId&&j.date===slot.date&&j.round===day.round&&day.ids.includes(j.topicId)&&j.status!=='confirmed');
@@ -100,12 +102,12 @@
       if(!pending.length&&!proposal.candidates.length)return {...result,reason:'nothing-to-send'};
       // Claim durable slot before any external call. Crash here loses a slot, not a message.
       const fresh=core.slotAt(deps.now(),settings.intervalMinutes);
-      if(!fresh.inWindow||fresh.date!==slot.date||fresh.index!==slot.index)return {...result,reason:'slot-expired'};
+      if(deps.now()>=deadline||!fresh.inWindow||fresh.date!==slot.date||fresh.index!==slot.index)return {...result,reason:'slot-expired'};
       tx.commit([patch(slotKey(owner),{claimedKey:proposal.slotKey,nextEligibleAt:now+settings.intervalMinutes*60000,settingsVersion:record.version})]);
       let pendingVisited=0,stop=false;
       function stillCurrent(){
         const n=core.slotAt(deps.now(),settings.intervalMinutes);
-        return n.inWindow&&n.date===slot.date&&n.index===slot.index&&deps.isPlanCurrent(owner,plan)===true;
+        return deps.now()<deadline&&n.inWindow&&n.date===slot.date&&n.index===slot.index&&deps.isPlanCurrent(owner,plan)===true&&deps.now()<deadline;
       }
       function canSend(){return stillCurrent()&&deps.ready(owner)===true;}
       function eligibleTopic(id){

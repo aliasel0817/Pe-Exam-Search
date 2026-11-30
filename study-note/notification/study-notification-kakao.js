@@ -169,8 +169,9 @@
    return {httpStatus:reply?.httpStatus||0,body:body&&typeof body==='object'?{result_code:body.result_code,code:body.code}:null};
   }
   // Separate, explicit test gate. Fixed text only; no automatic send arming.
-  function sendTest(ctx,deadline,guard){
-   auth(ctx);must(Number.isSafeInteger(deadline)&&typeof guard==='function','invalid test request');
+  function sendTest(ctx,deadline,guard,topicId){
+   auth(ctx);must(Number.isSafeInteger(deadline)&&typeof guard==='function'&&typeof topicId==='string'&&/^T\d{4}$/.test(topicId),'invalid test request');
+   const topicUrl=config.linkUrl+'?topicId='+encodeURIComponent(topicId);
    const skip={notAttempted:true},allow=()=>typeof deps.testApproved==='function'&&deps.testApproved(owner)===true&&guard()===true;
    deadline=Math.min(deadline,core.windowBounds(keyDate(clock())).end);
    if(!allow()||!windowOpen(clock())||clock()>=deadline)return skip;
@@ -180,7 +181,7 @@
    const wait=1000-(clock()-budget(v,clock()).lastAt);
    if(wait>0){if(clock()+wait>=deadline)return skip;deps.sleep(wait);}
    if(!windowOpen(clock())||clock()>=deadline||!allow())return skip;
-   const template={object_type:'text',text:'학습노트 카카오톡 연결 테스트입니다. 자동 학습 알림과 학습 진도는 변경하지 않았습니다.',link:{web_url:config.linkUrl,mobile_web_url:config.linkUrl},button_title:'학습노트 보기'};
+   const template={object_type:'text',text:'학습노트 카카오톡 연결 테스트입니다. 자동 학습 알림과 학습 진도는 변경하지 않았습니다.',link:{web_url:topicUrl,mobile_web_url:topicUrl},button_title:'토픽 상세 확인'};
    const reply=call(v,SEND,'POST',{template_object:JSON.stringify(template)},t.accessToken,deadline,()=>allow()&&windowOpen(clock()));
    if(reply?.notAttempted===true)return skip;
    if([401,403,429].includes(reply?.httpStatus)){v.armed=false;write(v);}
