@@ -8,6 +8,7 @@ on:
       - 'study-note/study-planner.js'
       - 'study-note/study-note.html'
       - 'study-note/tests/test_planner_sync_stage4_browser.cjs'
+      - 'study-note/tests/test_planner_auto_share_browser.cjs'
       - '.github/workflows/planner-sync-stage4-browser.yml'
   workflow_dispatch:
 
@@ -30,8 +31,14 @@ jobs:
           node --check study-note/study-planner-sync.js
           node --check study-note/study-planner.js
           node --check study-note/tests/test_planner_sync_stage4_browser.cjs
+          node --check study-note/tests/test_planner_auto_share_browser.cjs
       - name: Synthetic cross-device browser validation
         run: |
           export CHROME_BIN="$(command -v google-chrome || command -v chromium || command -v chromium-browser)"
           test -n "$CHROME_BIN"
           node study-note/tests/test_planner_sync_stage4_browser.cjs
+      - name: Automatic new-plan sharing across four synthetic devices
+        run: |
+          export CHROME_PATH="$(command -v google-chrome || command -v chromium || command -v chromium-browser)"
+          test -n "$CHROME_PATH"
+          node study-note/tests/test_planner_auto_share_browser.cjs

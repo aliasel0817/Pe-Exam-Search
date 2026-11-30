@@ -1,5 +1,6 @@
 /* Cross-device planner sync. Signed production is enabled only after a verified handshake.
- * First migration must be approved before regular server writes or local merges.
+ * Existing-record migration remains approval-gated. An explicit UI option permits only
+ * verified missing-plan downloads and newly created, locally authorized plan IDs.
  */
 (function (root) {
 'use strict';
@@ -128,15 +129,18 @@ function productionEnabled(){
 }
 function enabled(){return Boolean(testEnabled()||productionEnabled());}
 function notifyChange(value){if(typeof root.dispatchEvent==='function'&&typeof root.Event==='function')root.dispatchEvent(new root.Event('pe-planner-sync-changed'));return value;}
-async function queuePlan(db,plan,expectedJson){
+async function queuePlan(db,plan,expectedJson,options={}){
  const copy=clone(plan),id=operationId();
- return transaction(db,[STORES.plan,STORES.outbox],'readwrite',(tx,finish)=>{
+ return transaction(db,[STORES.plan,STORES.outbox,STORES.meta],'readwrite',(tx,finish)=>{
   const plans=tx.objectStore(STORES.plan),pending=tx.objectStore(STORES.outbox),r=plans.get(plan.id);
   r.onsuccess=()=>{
    if(expectedJson!==undefined&&JSON.stringify(r.result)!==expectedJson){tx.abort();return;}
    if(expectedJson===undefined&&r.result){tx.abort();return;}
    plans.put(copy);
    pending.put({id,kind:'plan',planId:plan.id,plan:copy,createdAt:now(),state:'pending',attempted:false});
+  // Local-only creation receipt: restore deliberately excludes plan: metadata.
+  if(expectedJson===undefined&&options.shareNew===true)
+   tx.objectStore(STORES.meta).put({key:'plan:new-share:'+plan.id,operationId:id});
    finish(copy);
   };
  }).then(notifyChange);
@@ -384,14 +388,100 @@ async function pushProgress(db,transport,planId){
  }
  return {applied,conflicts};
 }
+const holdApprovedMigration=m=>['uploading','pending_retry'].includes(m?.state);
+// An unapproved preview can become stale after an intentional new-plan save.
+// Its original backup is preserved; approval still requires the unchanged critical hash.
+const holdNewPublication=holdApprovedMigration;
+function conflictForPlan(c,id){
+ return c.key===id||String(c.key||'').startsWith(id+'|')||
+  [c.local,c.remote,c.backup,c.details?.local,c.details?.remote].some(x=>x?.planId===id||x?.id===id);
+}
+function activeSummary(s){return s&&typeof s.planId==='string'&&/^[A-Za-z0-9_.-]{2,80}$/.test(s.planId)&&
+ Number.isInteger(s.activeRevision)&&s.activeRevision>0&&/^[a-f0-9]{64}$/.test(s.activeHash)&&
+ (s.status==='ACTIVE'||(testEnabled()&&s.status===undefined));}
+async function sharedSnapshot(db){
+ return transaction(db,[STORES.plan,STORES.outbox,STORES.conflict,STORES.meta],'readonly',(tx,finish)=>{
+  const result={},names=[STORES.plan,STORES.outbox,STORES.conflict,STORES.meta];let n=0;
+  for(const name of names){const q=tx.objectStore(name).getAll();q.onsuccess=()=>{result[name]=q.result;if(++n===names.length)finish(result);};}
+ });
+}
+async function addVerifiedMissingPlan(db,summary,parsed){
+ return transaction(db,[STORES.plan,STORES.meta,STORES.outbox,STORES.conflict],'readwrite',(tx,finish)=>{
+  const ps=tx.objectStore(STORES.plan),ms=tx.objectStore(STORES.meta),id=summary.planId;
+  const p=ps.get(id),q=tx.objectStore(STORES.outbox).getAll(),c=tx.objectStore(STORES.conflict).getAll(),m=ms.get('migration');let n=0;
+  const apply=()=>{if(++n!==4)return;
+   if(p.result||holdApprovedMigration(m.result)||q.result.some(op=>op.planId===id)||c.result.some(row=>conflictForPlan(row,id))){finish(false);return;}
+   ps.add(parsed);ms.put({key:'plan:'+id,hash:summary.activeHash,revision:summary.activeRevision});finish(true);
+  };p.onsuccess=apply;q.onsuccess=apply;c.onsuccess=apply;m.onsuccess=apply;
+ });
+}
+async function acknowledgeSharedNew(db,op,summary){
+ return transaction(db,[STORES.outbox,STORES.meta],'readwrite',(tx,finish)=>{
+  const q=tx.objectStore(STORES.outbox),ms=tx.objectStore(STORES.meta),r=q.get(op.id),m=ms.get('plan:new-share:'+op.planId);let n=0;
+  const apply=()=>{if(++n!==2)return;if(!r.result||m.result?.operationId!==op.id||JSON.stringify(r.result.plan)!==JSON.stringify(op.plan)){finish(false);return;}
+   ms.put({key:'plan:'+op.planId,hash:summary.activeHash,revision:summary.activeRevision});ms.delete('plan:new-share:'+op.planId);q.delete(op.id);finish(true);
+  };r.onsuccess=apply;m.onsuccess=apply;
+ });
+}
+// Additive catalog sharing is not migration: never replace or delete a local plan,
+// never upload restored/legacy operations or progress before the existing approval gate.
+async function shareCatalog(db,transport,onShared){
+ const result={downloaded:0,uploaded:0,held:0,failed:0,state:'checked'};
+ const initial=await migration(db);
+ if(holdApprovedMigration(initial)){result.state='held';return result;}
+ const list=await transport.get('studyPlans',{});
+ if(!list?.ok||list.plannerSyncVersion!==VERSION||!Array.isArray(list.plans))throw Error('학습계획 목록 응답 오류');
+ const remote=new Map();
+ for(const info of list.plans){if(!activeSummary(info)||remote.has(info.planId))throw Error('학습계획 목록 무결성 오류');remote.set(info.planId,info);}
+ let snapshot=await sharedSnapshot(db);
+ const present=new Set(snapshot[STORES.plan].map(p=>p.id));
+ for(const info of remote.values()){
+  if(present.has(info.planId))continue;
+  if(snapshot[STORES.outbox].some(o=>o.planId===info.planId)||snapshot[STORES.conflict].some(c=>conflictForPlan(c,info.planId))){result.held++;continue;}
+  try{const parsed=await loadSchedule(transport,info);if(await addVerifiedMissingPlan(db,info,parsed))result.downloaded++;else result.held++;}
+  catch(error){result.failed++;console.warn('Shared plan download deferred:',error?.message||error);}
+ }
+ if(result.downloaded&&typeof onShared==='function'){
+  try{await onShared({...result,state:'checking'});}catch(error){console.warn('Shared plan view refresh deferred:',error?.message||error);}
+ }
+ // Publish newly created plans independently of old pending operations. A different
+ // plan with the same ID is never overwritten: creation is CAS revision zero only.
+ snapshot=await sharedSnapshot(db);
+ const meta=new Map(snapshot[STORES.meta].map(x=>[x.key,x])),local=new Map(snapshot[STORES.plan].map(x=>[x.id,x]));
+ const ops=snapshot[STORES.outbox].filter(o=>o.kind==='plan');
+ for(const op of ops){
+  const marker=meta.get('plan:new-share:'+op.planId);if(marker?.operationId!==op.id)continue;
+  if(holdNewPublication(meta.get('migration'))||op.state==='conflict'||ops.some(x=>x.planId===op.planId&&x.id!==op.id)||
+   snapshot[STORES.conflict].some(c=>conflictForPlan(c,op.planId))||!local.has(op.planId)||
+   (op.baseRevision!==undefined&&op.baseRevision!==0)){result.held++;continue;}
+  try{
+   const hash=await sha256(canonicalPlan(op.plan)),currentHash=await sha256(canonicalPlan(local.get(op.planId)));
+   if(hash!==currentHash){result.held++;continue;}
+   const upstream=remote.get(op.planId);
+   if(upstream){
+    if(upstream.activeHash!==hash){await markConflict(db,'plan',op.planId,{code:'NEW_PLAN_ID_COLLISION',localHash:hash,remoteHash:upstream.activeHash},op.id);result.held++;continue;}
+    if(await acknowledgeSharedNew(db,op,upstream))result.uploaded++;else result.held++;continue;
+   }
+   if(meta.get('plan:'+op.planId)?.revision){result.held++;continue;}
+   const committed=await uploadPlan(db,transport,{...op,baseRevision:0},undefined);
+   if(committed==='conflict'){result.held++;continue;}
+   await erase(db,STORES.meta,'plan:new-share:'+op.planId);result.uploaded++;
+  }catch(error){result.failed++;console.warn('New plan publication deferred:',error?.message||error);}
+ }
+ if(result.failed||result.held)result.state='partial';
+ if(typeof onShared==='function'){try{await onShared({...result});}catch(error){console.warn('Shared plan view refresh deferred:',error?.message||error);}}
+ return result;
+}
 let activeSync=null;
-async function runSync(db,transport){
+async function runSync(db,transport,options={}){
  if(!enabled())return {...await status(db),state:'disabled'};
  const ready=await migration(db);
- if(ready.state!=='ready')return {...await status(db),state:'migration-required'};
+ if(!options.autoShare&&ready.state!=='ready')return {...await status(db),state:'migration-required'};
  if(!root.navigator?.onLine)return {...await status(db),state:'offline'};
  if(!transport)transport=testEnabled()?root.PE_PLANNER_SYNC_TEST_TRANSPORT:root.PE_PLANNER_SYNC_PRODUCTION_TRANSPORT;
- const result={state:'syncing',plansUploaded:0,plansDownloaded:0,progressUploaded:0,progressDownloaded:0,conflicts:0};
+ const shared=options.autoShare?await shareCatalog(db,transport,options.onShared):null;
+ if((await migration(db)).state!=='ready')return {...await status(db),state:'migration-required',sharedResult:shared};
+ const result={state:'syncing',plansUploaded:shared?.uploaded||0,plansDownloaded:shared?.downloaded||0,progressUploaded:0,progressDownloaded:0,conflicts:0,sharedResult:shared};
  const list=await transport.get('studyPlans',{});
  if(!list?.ok||list.plannerSyncVersion!==VERSION||!Array.isArray(list.plans))throw Error('격리 서버 동기화 버전 불일치');
  const remote=new Map(list.plans.map(x=>[x.planId,x])),pending=await all(db,STORES.outbox);
@@ -438,9 +528,9 @@ async function runSync(db,transport){
  if(result.state==='synced')await save(db,STORES.meta,{key:'lastSuccess',at});
  return result;
 }
-async function sync(db,transport){
+async function sync(db,transport,options={}){
  if(activeSync)return activeSync;
- const task=()=>runSync(db,transport);
+ const task=()=>runSync(db,transport,options);
  activeSync=root.navigator?.locks?.request?root.navigator.locks.request('pe-study-planner-sync-v1',{mode:'exclusive'},task):task();
  try{return await activeSync;}finally{activeSync=null;}
 }

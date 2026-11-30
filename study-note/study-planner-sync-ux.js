@@ -140,7 +140,7 @@ function publish({backend={},legacy=lastLegacy,plannerResult=null}={}){
  let summary;
  if(!backend?.enabled)summary='학습계획 서버 연동 준비 중 · 지금은 기기별 로컬 저장';
  else if(root.navigator?.onLine===false)summary='오프라인 · 변경 내용은 이 기기에 보관';
- else if(backend?.migration!=='ready')summary='기기별 전체 백업·최초 통합 전 · 로컬 기록 보존';
+ else if(backend?.migration!=='ready'){const s=plannerResult?.sharedResult;summary=s?.state==='held'?'진행 중인 승인 통합 보존 · 신규 계획 공유 보류':s?.state==='partial'?'신규 계획 일부 확인 · 재시도 또는 충돌 확인 필요':s?.state==='checked'?'신규 계획 자동 공유 확인 · 기존 기록 통합은 별도':'신규 계획 자동 공유 대기 · 기존 기록 통합은 별도';}
  else if(value.totalConflicts)summary='충돌 '+value.totalConflicts+'건 확인 필요 · 자동 덮어쓰기 없음';
  else if(value.totalPending)summary='미전송 '+value.totalPending+'건 · 로컬에 보관';
  else if(plannerResult?.state==='error')summary='학습계획·회독 진도 동기화 실패 · 기록 보존';
@@ -150,18 +150,21 @@ function publish({backend={},legacy=lastLegacy,plannerResult=null}={}){
  label.textContent=summary+prior+(value.totalPending?' · 미전송 '+value.totalPending+'건':'');
  $('plannerSyncHeading').textContent='동기화 상태 자세히 보기 · 미전송 '+value.totalPending+'건 / 충돌 '+value.totalConflicts+'건';
  $('plannerSyncAreaLegacy').textContent=value.legacy.label;
- $('plannerSyncAreaPlan').textContent=value.plans.label;
+  const shared=plannerResult?.sharedResult;
+  $('plannerSyncAreaPlan').textContent=backend?.enabled&&backend?.migration!=='ready'&&root.navigator?.onLine!==false&&shared
+   ?(shared.state==='checked'?'신규 계획 확인 완료 · 기존 기록 병합 별도':shared.state==='partial'?'신규 계획 일부 보류 · 기존 기록 보존':shared.state==='held'?'승인된 통합 작업 보존 중':'신규 계획 확인 중')
+   :value.plans.label;
  $('plannerSyncAreaProgress').textContent=value.progress.label;
  const intro=$('plannerStorageExplanation');
  if(intro)intro.textContent=!backend?.enabled
   ?'현재 운영 서비스에서는 학습계획·회독별 진도가 각 기기별로 저장됩니다. 다른 기기로 자동 공유되지 않습니다. JSON 백업은 독립 안전장치입니다.'
   :backend?.migration!=='ready'
-   ?'기기별 전체 JSON 백업·해시 확인·사용자 승인이 끝나기 전에는 다른 기기로 통합되지 않습니다.'
+   ?'신규 계획은 자동 공유합니다. 기존 계획·진도 병합 및 충돌 처리는 전체 백업·해시 확인·사용자 승인이 필요합니다.'
    :root.navigator?.onLine===false
     ?'오프라인 변경은 기기에 저장됩니다. 다시 연결해 서버 확인을 완료해야 다른 기기에 반영됩니다.'
     :'백업·최초 통합 승인 후 검증된 학습계획과 진도를 신뢰기기 사이에서 공유합니다.';
  $('plannerSyncGuide').textContent=!backend?.enabled?'서버 기능이 비활성화되어 다른 기기와 계획·진도가 공유되지 않습니다. JSON을 별도로 백업하세요.':
-  !ready?'최초 기기별 원본 백업·검증이 필요합니다. 검증 전 업로드·다운로드는 차단됩니다.':
+  !ready?'기존 기록의 병합은 원본 백업·검증이 필요합니다. 신규 계획은 검증 후 안전하게 자동 추가합니다.':
   '오프라인 변경은 기기에 저장하며, 자동 또는 수동 동기화로 서버 확정 응답을 확인합니다. JSON 백업은 별도 안전장치입니다.';
  return value;
 }
