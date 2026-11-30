@@ -101,6 +101,24 @@ var PN4Dedicated=(function(){
   const result={ok:true,readOnly:true,date,plans,missingProperties:missing,invalidProperties:invalid,configurationComplete:missing.length===0&&invalid.length===0&&plans.configuredPlanVerified,actualOAuthVerified:false,actualRelayVerified:false,sendFlagsDisabled:true};
   console.log(JSON.stringify(result));return result;
  }
+ // Editor-only workload preview. Never auto-select a plan for configuration or send.
+ function workload(){
+  preflight();const c=disabledContext(),date=StudyNotificationCore.kst(Date.now()).date;
+  const reader=StudyNotificationPlanReader.createGasReader(c.master);
+  const configured=c.p.getProperty('PE_NOTIFICATION_TARGET_PLAN_ID')||'';
+  const owner=c.p.getProperty('PE_NOTIFICATION_OWNER_ID')||'';
+  const name=StudyNotificationHostFactory(StudyNotificationCore,StudyNotificationServiceFactory(StudyNotificationCore)).NAME;
+  const verified=reader.inspectExactPlans(owner,name,configured,date);
+  must(verified.exactActiveCount===1&&verified.verifiedCount===1&&verified.verificationFailures===0,'exact unique plan verification required');
+  must(!configured||verified.configuredPlanVerified,'configured plan mismatch');
+  const plan=reader.loadVerifiedPlan(owner,verified.candidates[0].planId);
+  must(plan&&reader.isPlanCurrent(owner,plan),'plan changed');
+  const estimate=StudyNotificationWorkload.analyzeDay(plan,date,id=>reader.loadTopic(owner,id));
+  must(reader.isPlanCurrent(owner,plan),'plan changed during estimate');
+  disabledContext();
+  const result={ok:true,configuredPlanVerified:verified.configuredPlanVerified,sendFlagsDisabled:true,...estimate};
+  console.log(JSON.stringify(result));return result;
+ }
  function journalQa(){
   // Only synthetic values. One explicit editor run. No writes to MASTER or
   // actual journal; interrupted creation/run is held for owner review.
@@ -147,7 +165,7 @@ var PN4Dedicated=(function(){
  }
  function initializeJournal(){return preflight();}
  function compact(){const c=cfg();return StudyNotificationGasStore.compactDisabledProject(c.p,c.get('MASTER_ID'));}
- return Object.freeze({post,tick,initializeJournal,preflight,readiness,journalQa,compact});
+ return Object.freeze({post,tick,initializeJournal,preflight,readiness,workload,journalQa,compact});
 })();
 function doPost(e){return PN4Dedicated.post(e);}
 function doGet(){return ContentService.createTextOutput('{"ok":false}').setMimeType(ContentService.MimeType.JSON);}
@@ -160,4 +178,5 @@ function compactNotificationPrivateJournal(){return PN4Dedicated.compact();}
 function notificationStagingPreflight(){return PN4Dedicated.preflight();}
 
 function notificationStagingReadiness(){return PN4Dedicated.readiness();}
+function notificationStagingWorkload(){return PN4Dedicated.workload();}
 function notificationStagingJournalQa(){return PN4Dedicated.journalQa();}
