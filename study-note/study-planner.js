@@ -6,7 +6,7 @@ let db, loading=null, plans=[], active='', dayKey='', filter='all', group='all',
 // v2 defaults existing installations to 10 instead of keeping the old 20-topic preference.
 const PAGE_SIZE_KEY='peStudyPlanner.pageSize.v2', PAGE_SIZES=[10,20,30,50];
 let page=1, pageSize=Number(localStorage.getItem(PAGE_SIZE_KEY))||10;
-let pendingExtension=null, pendingNewPlan=null;
+let pendingExtension=null, pendingNewPlan=null, plannerLastResult=null;
 if(!PAGE_SIZES.includes(pageSize))pageSize=10;
 const $=id=>document.getElementById(id);
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -38,6 +38,7 @@ function initUi(){
  <div class="planner-toolbar"><select id="plannerSelect" aria-label="학습계획 선택"></select><input id="plannerDate" type="date" aria-label="학습일 선택"><button type="button" id="plannerToday" class="btn">오늘</button><button type="button" id="plannerManage" class="btn" title="새 계획 등록, 작성 양식 다운로드, 회독별 진도 백업 및 복원" aria-controls="plannerManagement" aria-expanded="false">계획 추가 · 진도 관리</button></div>
  <div id="plannerStats" class="planner-stats"></div>
   <p id="plannerSyncStatus" class="planner-sync-state" role="status" aria-live="polite">학습계획은 아직 이 기기에만 저장됩니다.</p>
+ <button type="button" id="plannerFirstSyncAction" class="btn" hidden>기기별 최초 통합 · 클라우드 계획 내려받기</button>
  <details id="plannerManagement" class="planner-manager">
   <summary>학습계획 추가 · 진도 백업/복원 사용 안내</summary>
   <p id="plannerStorageExplanation" class="planner-local-info">현재 운영 서비스에서는 학습계획·회독별 진도가 기기별로 보관됩니다. 신뢰기기 사이의 공유는 전체 백업과 최초 통합 승인, 서버 응답 검증을 마친 후에만 가능합니다. 오프라인에서 작성한 미전송 기록은 기기에 남으며, JSON 백업은 동기화와 별개의 안전장치입니다.</p>
@@ -104,7 +105,7 @@ function initUi(){
 `;
  document.querySelector('.learning-view-tabs').after(pane);
  const style=document.createElement('style');style.textContent=`
- #studyPlannerPanel{padding:12px 0}#studyPlannerPanel.hidden{display:none!important}.planner-toolbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:10px 0}.planner-toolbar input,.planner-toolbar select{font:inherit;min-height:36px;border:1px solid #dbe2ea;background:#fff;color:#172033;border-radius:8px;padding:6px 8px;max-width:100%}#plannerSelect,#plannerSearch{flex:1;min-width:175px}.planner-stats{background:#f1f5f9;padding:8px 10px;border-radius:8px;line-height:1.5;margin:8px 0;font-size:.8rem;color:#334155}.planner-group{border:1px solid #dbe2ea;border-radius:10px;margin:8px 0;overflow:hidden}.planner-group summary{cursor:pointer;padding:12px;background:#f8fafc;font-weight:600}.planner-topic{display:flex;width:100%;text-align:left;justify-content:space-between;gap:10px;padding:10px 12px;border:0;border-top:1px solid #e2e8f0;background:#fff;cursor:pointer;color:#172033}.planner-topic small{color:#64748b;display:block;margin-top:4px}.planner-local-info,.planner-sync-state{font-size:.8rem;line-height:1.5;color:#64748b;margin:8px 2px}.planner-size-label{color:var(--muted);font-size:.78rem;white-space:nowrap}.planner-pager{margin-top:14px;margin-bottom:12px}.planner-pager .btn{min-width:74px}.planner-pager .pager-range{font-size:.75rem}.planner-manager{margin:8px 0;padding:7px 10px;background:#f8fafc;border-radius:9px}.planner-manager>summary{font-size:.75rem;line-height:1.35;font-weight:600;color:#475569;cursor:pointer}.planner-manager:not([open]){margin-bottom:8px}.planner-manager:not([open])>:not(summary){display:none!important}.planner-manager input{display:block;max-width:100%;margin:12px 0}.planner-topic:hover{background:#eff6ff}
+ #studyPlannerPanel{padding:12px 0}#studyPlannerPanel.hidden,#plannerFirstSyncAction[hidden]{display:none!important}.planner-toolbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:10px 0}.planner-toolbar input,.planner-toolbar select{font:inherit;min-height:36px;border:1px solid #dbe2ea;background:#fff;color:#172033;border-radius:8px;padding:6px 8px;max-width:100%}#plannerSelect,#plannerSearch{flex:1;min-width:175px}.planner-stats{background:#f1f5f9;padding:8px 10px;border-radius:8px;line-height:1.5;margin:8px 0;font-size:.8rem;color:#334155}.planner-group{border:1px solid #dbe2ea;border-radius:10px;margin:8px 0;overflow:hidden}.planner-group summary{cursor:pointer;padding:12px;background:#f8fafc;font-weight:600}.planner-topic{display:flex;width:100%;text-align:left;justify-content:space-between;gap:10px;padding:10px 12px;border:0;border-top:1px solid #e2e8f0;background:#fff;cursor:pointer;color:#172033}.planner-topic small{color:#64748b;display:block;margin-top:4px}.planner-local-info,.planner-sync-state{font-size:.8rem;line-height:1.5;color:#64748b;margin:8px 2px}.planner-size-label{color:var(--muted);font-size:.78rem;white-space:nowrap}.planner-pager{margin-top:14px;margin-bottom:12px}.planner-pager .btn{min-width:74px}.planner-pager .pager-range{font-size:.75rem}.planner-manager{margin:8px 0;padding:7px 10px;background:#f8fafc;border-radius:9px}.planner-manager>summary{font-size:.75rem;line-height:1.35;font-weight:600;color:#475569;cursor:pointer}.planner-manager:not([open]){margin-bottom:8px}.planner-manager:not([open])>:not(summary){display:none!important}.planner-manager input{display:block;max-width:100%;margin:12px 0}.planner-topic:hover{background:#eff6ff}
  #plannerGroup{flex:1 1 185px;min-width:135px;max-width:365px}
  .planner-create-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin:10px 0}.planner-create-grid label{font-size:.78rem;font-weight:600;color:#475569}.planner-create-grid input,.planner-create-grid select{display:block;width:100%;margin-top:4px}.planner-create-ids{box-sizing:border-box;width:100%;font:inherit;font-size:.85rem;padding:8px;border:1px solid #dbe2ea;border-radius:8px}.planner-create-ids[hidden],#plannerCreateIdsLabel[hidden]{display:none}
  .planner-control-label{color:var(--muted);font-size:.8rem;white-space:nowrap}
@@ -136,6 +137,12 @@ function initUi(){
   panel.open=!panel.open;
   $('plannerManage').setAttribute('aria-expanded',String(panel.open));
   if(panel.open)panel.scrollIntoView({block:'nearest',behavior:'smooth'});
+ };
+ $('plannerFirstSyncAction').onclick=()=>{
+  const panel=$('plannerManagement');panel.open=true;
+  $('plannerManage').setAttribute('aria-expanded','true');
+  loadStage5FirstMigrationAddon();
+  ($('plannerFirstSyncWizard')||panel).scrollIntoView({block:'nearest',behavior:'smooth'});
  };
  $('plannerManagement').addEventListener('toggle',()=>{
   $('plannerManage').setAttribute('aria-expanded',String($('plannerManagement').open));
@@ -550,13 +557,24 @@ async function load(){
  })();
  try{await loading}finally{loading=null}
 }
-async function render(){
+async function reloadLocalPlans(){
+ const saved=await all(PLAN);plans=saved;
+ if(!plans.some(p=>p.id===active)){
+  active=plans[0]?.id||'';localStorage.setItem(PREF,active);
+  const selected=plans.find(p=>p.id===active);
+  dayKey=selected?.days.some(d=>d.date===today())?today():(selected?.days[0]?.date||today());
+  page=1;group='all';
+ }
+}
+async function render(refreshPlans=false){
  initUi(); if(!loaded)await load();
  const activeTab=typeof learningView!=='undefined'&&learningView==='plan';
  $('studyPlannerPanel').classList.toggle('hidden',!activeTab);
  const legacyList=$('learningList');if(legacyList)legacyList.classList.toggle('hidden',activeTab);
  const pager=$('learningPager');if(pager)pager.classList.toggle('hidden',activeTab);
  if(!activeTab)return;
+ // IndexedDB is authoritative after a verified download, even when later progress sync fails.
+ if(refreshPlans)await reloadLocalPlans();
  await plannerSyncStatus();
  document.querySelectorAll('[data-learning-view]').forEach(b=>b.classList.toggle('active',b.dataset.learningView==='plan'));
  $('plannerSelect').innerHTML=plans.map(p=>'<option value="'+esc(p.id)+'">'+esc(p.name)+'</option>').join('');$('plannerSelect').value=active;$('plannerDate').value=dayKey;
@@ -609,12 +627,15 @@ async function record(topicId,result,captured=null){
 }
 async function plannerSyncStatus(){
  const label=$('plannerSyncStatus');if(!label||!db)return;
+ const firstSyncAction=$('plannerFirstSyncAction');
+ if(firstSyncAction)firstSyncAction.hidden=true;
  try{
   const client=window.PEPlannerSyncClient;
   if(!client){label.textContent='학습계획 동기화 기능 준비 중 · 현재 기기에만 저장됩니다.';return}
   const s=await client.status(db);
-  if(window.PEPlannerSyncUX){window.PEPlannerSyncUX.publish({backend:s});return;}
-  const prefix=!s.enabled?'서버 연동 준비 중 · 이 기기에 보관':s.migration!=='ready'?'첫 통합 전에 기기별 백업·확인이 필요합니다':s.conflicts?'충돌 '+s.conflicts+'건 · 확인 필요':s.pending?'미전송 '+s.pending+'건 · 기기에 보관':'서버 동기화 준비됨';
+  if(firstSyncAction)firstSyncAction.hidden=!(s.enabled&&s.migration!=='ready');
+  if(window.PEPlannerSyncUX){window.PEPlannerSyncUX.publish({backend:s,plannerResult:plannerLastResult});return;}
+  const prefix=!s.enabled?'서버 연동 준비 중 · 이 기기에 보관':s.migration!=='ready'?'첫 통합 전에 기기별 백업·확인이 필요합니다':s.conflicts?'충돌 '+s.conflicts+'건 · 확인 필요':s.pending?'미전송 '+s.pending+'건 · 기기에 보관':plannerLastResult?.state==='error'?'학습계획·회독 진도 동기화 실패 · 기록 보존':'서버 동기화 준비됨';
   label.textContent=prefix+(s.pending?' · 미전송 '+s.pending+'건':'')+(s.lastSuccess?' · 마지막 동기화 '+s.lastSuccess.slice(0,16).replace('T',' '):'');
  }catch(err){label.textContent='학습계획 동기화 상태 확인 실패 · 현재 기기 기록은 보존됩니다.';}
 }
@@ -625,15 +646,17 @@ async function plannerSync(){
   await connectProductionPlannerTransport();
  }
  if(client.enabled())loadStage5FirstMigrationAddon();
- const result=await client.sync(db);
- if(result.state!=='disabled'&&result.state!=='migration-required'){
-  plans=await all(PLAN);
-  if(!plans.some(p=>p.id===active)){active=plans[0]?.id||'';localStorage.setItem(PREF,active);}
-  await render();
+ try{
+  const result=await client.sync(db);plannerLastResult=result;return result;
+ }catch(error){
+  plannerLastResult={state:'error'};throw error;
+ }finally{
+  // A plan download can commit before a subsequent progress/network error.
+  // Refresh persisted plans on both success and failure; never mark a failed sync successful.
+  try{await reloadLocalPlans();await render();}
+  catch(error){console.error('Planner list refresh failed:',error);}
+  await plannerSyncStatus();
  }
- await plannerSyncStatus();
- if(window.PEPlannerSyncUX)window.PEPlannerSyncUX.publish({backend:await client.status(db),plannerResult:result});
- return result;
 }
 async function connectProductionPlannerTransport(){
  const client=window.PEPlannerSyncClient;
@@ -740,6 +763,6 @@ function loadSyntheticSyncAddon(){
  script.onerror=()=>console.warn('Planner sync addon unavailable; existing local study planner remains usable.');
  document.head.appendChild(script);
 }
-window.StudyPlanner={render,record,captureContext,sync:plannerSync,syncStatus:plannerSyncStatus,connectServer:connectProductionPlannerTransport};
+window.StudyPlanner={render:()=>render(true),record,captureContext,sync:plannerSync,syncStatus:plannerSyncStatus,connectServer:connectProductionPlannerTransport};
 window.addEventListener('DOMContentLoaded',()=>{initUi();load().catch(console.error);loadSyntheticSyncAddon();});
 })();
