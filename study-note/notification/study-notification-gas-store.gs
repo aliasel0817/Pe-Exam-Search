@@ -98,6 +98,8 @@ var StudyNotificationGasStore=(function(){
   // QA adapter has the identical locking, replay and commit implementation,
   // but it cannot open the production notification workbook by name.
   function createQa(privateId){return createInternal(privateId,QA_NAME);}
+  // Separate workbook identity; never share a writable Kakao journal.
+  function createTelegram(privateId){return createInternal(privateId,'PeExamTelegramNotificationPrivate');}
   // Offline candidate only: produce a verified compacted journal, never write
   // or delete the source. A future generation-switch procedure must lock,
   // verify sourceHash, read back a separate candidate and retain rollback.
@@ -169,5 +171,5 @@ var StudyNotificationGasStore=(function(){
       return {ok:true,switched:true,beforeRows:comp.beforeRows,afterRows:comp.afterRows,archives:next.archives.length};
     }finally{lock.releaseLock();}
   }
-  return Object.freeze({create:create,createQa:createQa,replay:replay,buildCompaction:buildCompaction,activeId:activeId,compactDisabledProject:compactDisabledProject});
+  return Object.freeze({create:create,createQa:createQa,createTelegram:createTelegram,replay:replay,buildCompaction:buildCompaction,activeId:activeId,compactDisabledProject:compactDisabledProject});
 })();

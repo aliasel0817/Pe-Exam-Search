@@ -3,9 +3,15 @@
   'use strict';
   if(typeof module==='object'&&module.exports)module.exports=factory(require('./study-notification-core.js'));
   else root.StudyNotificationServiceFactory=factory;
-})(typeof globalThis!=='undefined'?globalThis:this,function(core){
+})(typeof globalThis!=='undefined'?globalThis:this,function createService(core,profile){
   'use strict';
   const must=(ok,msg)=>{if(!ok)throw Error(msg);};
+  // Server-only message profile. The legacy Kakao path remains the default.
+  const messageLimit=profile?profile.maxMessageLength:200;
+  const prepare=profile?profile.prepareTopic:core.prepareTopic;
+  const classify=profile?profile.classifyOutcome:core.classifyKakaoOutcome;
+  must(Number.isSafeInteger(messageLimit)&&messageLimit>=200&&messageLimit<=4096&&
+    typeof prepare==='function'&&typeof classify==='function','invalid server message profile');
   const enc=s=>encodeURIComponent(s);
   const clone=o=>JSON.parse(JSON.stringify(o));
   const scope=(kind,owner)=>kind+'|'+enc(owner)+'|';
@@ -42,7 +48,7 @@
   }
   function readParts(tx,job){
     const rows=tx.list(partPrefix(job.key)).sort((a,b)=>a.key.localeCompare(b.key));
-    must(rows.length===job.partCount&&rows.every((r,i)=>r.key===partKey(job.key,i+1)&&r.value.part===i+1&&r.value.total===job.partCount&&typeof r.value.message==='string'&&r.value.message.length<=200&&['pending','sending','confirmed','rejected','unknown'].includes(r.value.state)),'persisted part set invalid');
+    must(rows.length===job.partCount&&rows.every((r,i)=>r.key===partKey(job.key,i+1)&&r.value.part===i+1&&r.value.total===job.partCount&&typeof r.value.message==='string'&&r.value.message.length<=messageLimit&&['pending','sending','confirmed','rejected','unknown'].includes(r.value.state)),'persisted part set invalid');
     return rows;
   }
   function recoverJob(tx,job){
@@ -60,7 +66,7 @@
   function reserve(tx,candidate,prepared,settingsVersion,topicName,reservedAt){
     const key=jobKey(candidate.ownerId,candidate.planId,candidate.date,candidate.topicId);
     must(!tx.get(key),'duplicate reservation');
-    must(prepared.topicId===candidate.topicId&&prepared.parts.length>0,'message identity mismatch');
+    must(prepared.topicId===candidate.topicId&&Array.isArray(prepared.parts)&&prepared.parts.length>0&&prepared.parts.every((p,i)=>p.part===i+1&&p.total===prepared.parts.length&&typeof p.message==="string"&&p.message.length>0&&p.message.length<=messageLimit),'message identity mismatch');
     const job={...candidate,settingsVersion,status:'pending',partCount:prepared.parts.length,topicName,reservedAt};
     const changes=[patch(key,job)];
     for(const p of prepared.parts)changes.push(patch(partKey(key,p.part),{part:p.part,total:p.total,message:p.message,state:'pending'}));
@@ -133,8 +139,9 @@
             const reply=deps.sendSelf(owner,r.value.message,deadline,()=>stillCurrent()&&eligibleTopic(job.topicId),job.topicId);
             // Only the trusted transport may certify that no message request was issued.
             notAttempted=reply?.notAttempted===true;
-            if(!notAttempted)outcome=core.classifyKakaoOutcome(reply?.httpStatus,reply?.body);
+            if(!notAttempted)outcome=classify(reply?.httpStatus,reply?.body);
           }catch(_){/* request may have reached Kakao; do not retry */}
+          if(!['confirmed','rejected','unknown'].includes(outcome))outcome='unknown';
           if(notAttempted){tx.commit([patch(r.key,{...r.value,state:'pending'})]);stop=true;return;}
           result.attempted++;
           tx.commit([patch(r.key,{...r.value,state:outcome})]);
@@ -153,7 +160,7 @@
         if(stop||result.reserved>=settings.maxTopicsPerSlot||result.attempted>=settings.maxMessagesPerSlot||!canSend())break;
         const topic=deps.loadTopic(owner,candidate.topicId);
         if(!topic||topic.topicId!==candidate.topicId){result.held++;continue;}
-        const prepared=core.prepareTopic(topic,settings);
+        const prepared=prepare(topic,settings);
         if(!canSend())break;
         const job=reserve(tx,candidate,prepared,record.version,topic.topicName,deps.now());
         result.reserved++;
@@ -233,5 +240,5 @@
   function nextEligible(store,owner){
     checkOwner(owner);return store.exclusive(tx=>tx.get(slotKey(owner))?.nextEligibleAt||null);
   }
-  return Object.freeze({saveSettings,readSettings,runTick,status,history,unconfirmedToday,nextEligible});
+  return Object.freeze({saveSettings,readSettings,runTick,status,history,unconfirmedToday,nextEligible,withProfile:next=>createService(core,next)});
 });

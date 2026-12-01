@@ -4,7 +4,9 @@
  */
 var PN4_ACTIONS_=Object.freeze({notificationsnapshot:'snapshot',notificationsave:'save',
  notificationpreview:'preview',notificationbegin:'begin',notificationfinish:'finish',
- notificationconfirm:'confirm',notificationdisconnect:'disconnect',notificationhistory:'history',notificationtest:'test'});
+ notificationconfirm:'confirm',notificationdisconnect:'disconnect',notificationhistory:'history',notificationtest:'test',
+ telegramsnapshot:'telegramsnapshot',telegramsave:'telegramsave',telegrampreview:'telegrampreview',
+ telegramhistory:'telegramhistory',telegrambegin:'telegrambegin',telegramfinish:'telegramfinish',telegramtest:'telegramtest'});
 function PN4_isNotificationPost_(action){
  return Object.prototype.hasOwnProperty.call(PN4_ACTIONS_,String(action||'').toLowerCase());
 }
@@ -37,7 +39,9 @@ function PN4_verifiedNotificationPost_(action,verified,envelope){
   action=String(action||'').toLowerCase();
   if(!PN4_isNotificationPost_(action))throw Error('invalid action');
   const p=StudyNotificationRelayGas.props(),get=k=>StudyNotificationRelayGas.requireProp(p,k);
-  if(p.getProperty('PE_NOTIFICATION_BRIDGE_ENABLED')!=='YES')throw Error('bridge disabled');
+  const telegram=action.indexOf('telegram')===0,prefix=telegram?'PE_TELEGRAM_':'PE_NOTIFICATION_';
+  const getRelay=k=>StudyNotificationRelayGas.requireProp(p,k,prefix);
+  if(p.getProperty(prefix+'BRIDGE_ENABLED')!=='YES')throw Error('bridge disabled');
   const auth=verified&&verified.auth,data=verified&&verified.data;
   if(!auth||auth.status!=='ACTIVE'||typeof auth.deviceId!=='string'||!auth.deviceId||
      typeof auth.googleSub!=='string'||auth.googleSub!==get('OWNER_GOOGLE_SUB')||
@@ -46,14 +50,21 @@ function PN4_verifiedNotificationPost_(action,verified,envelope){
   // relay the session key, Google subject, email, or browser-supplied auth.
   // This accessor is present in the verified historical host source; exact
   // current deployed host must be read back before installing this addon.
+  // Cross-channel enable is fail closed; pause and read actions stay available.
+  if(telegram&&getRelay('OWNER_ID')!==get('OWNER_ID'))throw Error('relay owner mismatch');
+  if(telegram&&StudyNotificationRelayGas.secret(p,prefix)===StudyNotificationRelayGas.secret(p))throw Error('separate relay secret required');
+  if(action==='telegramsave'&&data.settings?.enabled===true&&p.getProperty('PE_NOTIFICATION_AUTOMATIC_CHANNEL')!=='TELEGRAM')throw Error('Telegram cutover not approved');
+  if(p.getProperty('PE_NOTIFICATION_AUTOMATIC_CHANNEL')==='TELEGRAM'&&(action==='notificationtest'||(action==='notificationsave'&&data.settings?.enabled===true)))throw Error('Kakao sending suspended during Telegram migration');
   const deviceKey=p.getProperty(securityDeviceKeyPropertyName_(auth.deviceId));
   if(typeof deviceKey!=='string'||!deviceKey)throw Error('session unavailable');
-  const binding=StudyNotificationRelayGas.hmac(StudyNotificationRelayGas.secret(p),
+  const binding=StudyNotificationRelayGas.hmac(StudyNotificationRelayGas.secret(p,prefix),
     JSON.stringify(['PE_NOTIFY_SESSION_V1',auth.deviceId,deviceKey]));
   PN6_claimVerifiedNotificationNonce_(p,auth,envelope);
-  const relay=StudyNotificationRelayGas.create(p,false);
+  const relay=StudyNotificationRelayGas.create(p,false,prefix);
   const request=relay.request(PN4_ACTIONS_[action],binding,data);
-  const reply=relay.verifyResponse(request,StudyNotificationRelayGas.safeFetch(get('RELAY_URL'),request));
+  let reply=relay.verifyResponse(request,StudyNotificationRelayGas.safeFetch(getRelay('RELAY_URL'),request));
+  if(action==='notificationsnapshot'&&p.getProperty('PE_NOTIFICATION_AUTOMATIC_CHANNEL')==='TELEGRAM')reply={...reply,releaseReady:false,testReady:false,automaticChannel:'TELEGRAM'};
+  if(action==='telegramsnapshot'&&p.getProperty('PE_NOTIFICATION_AUTOMATIC_CHANNEL')!=='TELEGRAM')reply={...reply,releaseReady:false};
   if(Utilities.newBlob(JSON.stringify(reply)).getBytes().length>60000)throw Error('response too large');
   // Namespace the inner result: existing mutation poller's ok/done fields
   // must not be overwritten by notification CAS/conflict responses.

@@ -12,12 +12,14 @@
  const PATH='/Pe-Exam-Search/study-note/study-note.html';
  const CALLBACK=ORIGIN+'/Pe-Exam-Search/study-note/notification/kakao-callback.html';
  const ACTIONS=Object.freeze({snapshot:'notificationSnapshot',save:'notificationSave',preview:'notificationPreview',
-  begin:'notificationBegin',finish:'notificationFinish',confirm:'notificationConfirm',disconnect:'notificationDisconnect',history:'notificationHistory',test:'notificationTest'});
+  begin:'notificationBegin',finish:'notificationFinish',confirm:'notificationConfirm',disconnect:'notificationDisconnect',history:'notificationHistory',test:'notificationTest',
+  telegramsnapshot:'telegramSnapshot',telegramsave:'telegramSave',telegrampreview:'telegramPreview',telegramhistory:'telegramHistory',telegrambegin:'telegramBegin',telegramfinish:'telegramFinish',telegramtest:'telegramTest'});
  const must=(v,m)=>{if(!v)throw Error(m);};
  function createTransport(host){
   for(const k of ['getApiUrl','ensureActive','sendSecureMutation','location'])must(typeof host[k]==='function','existing host dependency missing');
   must(typeof host.defaultApiUrl==='string'&&/^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec$/.test(host.defaultApiUrl),'approved main endpoint required');
   async function call(action,data={}){
+   must(Object.prototype.hasOwnProperty.call(ACTIONS,action),'unsupported notification action');
    const loc=host.location();
    must(loc.origin===ORIGIN&&loc.pathname===PATH,'unsupported study-note origin');
    must(host.getApiUrl()===host.defaultApiUrl,'notification requires approved default API');
@@ -30,7 +32,9 @@
    return r.notificationResult;
   }
   return Object.freeze({snapshot:()=>call('snapshot'),save:d=>call('save',d),preview:d=>call('preview',d),begin:()=>call('begin'),
-   finish:d=>call('finish',d),confirm:d=>call('confirm',d),disconnect:()=>call('disconnect'),history:d=>call('history',d),test:d=>call('test',{...d,confirm:true})});
+   finish:d=>call('finish',d),confirm:d=>call('confirm',d),disconnect:()=>call('disconnect'),history:d=>call('history',d),test:d=>call('test',{...d,confirm:true}),
+   telegramSnapshot:()=>call('telegramsnapshot'),telegramSave:d=>call('telegramsave',d),telegramPreview:d=>call('telegrampreview',d),
+   telegramHistory:d=>call('telegramhistory',d),telegramBegin:()=>call('telegrambegin'),telegramFinish:()=>call('telegramfinish'),telegramTest:d=>call('telegramtest',d)});
  }
  function mount(container,host,core,panel,win=window){
   const transport=createTransport(host);

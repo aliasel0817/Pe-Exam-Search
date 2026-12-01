@@ -14,14 +14,15 @@
  }
  function mount(container,transport,core,options={}){
   if(!container||!transport||!core)throw Error('explicit host and transport required');
+  const isTelegram=options.channel==='telegram',channel=isTelegram?'텔레그램':'카카오톡',messageLimit=isTelegram?4096:200;
   const doc=container.ownerDocument, el=(tag,text)=>{const n=doc.createElement(tag);if(text!=null)n.textContent=text;return n;};
   const add=(parent,tag,text)=>{const n=el(tag,text);parent.append(n);return n;};
   const row=(label,control)=>{const n=el('label');n.append(el('span',label),control);return n;};
-  const panel=el('section');panel.className='pe-notification-panel';panel.setAttribute('aria-label','카카오톡 학습 알림');
+  const panel=el('section');panel.className='pe-notification-panel';panel.setAttribute('aria-label',channel+' 학습 알림');
   const css=add(panel,'style',".pe-notification-panel{font:inherit;color:inherit;max-width:680px;min-width:0;box-sizing:border-box;grid-template-columns:minmax(0,1fr);padding:12px;border:1px solid #aab4c2;border-radius:10px;display:grid;gap:10px}.pe-notification-panel h2,.pe-notification-panel p{margin:0}.pe-notification-panel label{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.pe-notification-panel select,.pe-notification-panel button{font:inherit;max-width:100%;min-height:36px;border:1px solid #aab4c2;border-radius:6px;padding:4px 8px}.pe-notification-panel fieldset{min-width:0;border:1px solid #aab4c2;border-radius:6px;padding:8px;display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:8px}.pe-notification-panel .actions{display:flex;gap:6px;flex-wrap:wrap}.pe-notification-panel pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:260px;overflow:auto;border:1px solid #aab4c2;border-radius:6px;padding:8px;margin:0}.pe-notification-panel progress{width:100%}.pe-notification-panel select{min-width:0;width:100%;box-sizing:border-box;text-overflow:ellipsis}.pe-notification-panel label{min-width:0;max-width:100%;overflow-wrap:anywhere}.pe-notification-panel fieldset label{width:auto}.pe-notification-panel [role=status]{overflow-wrap:anywhere}.pe-notification-panel button:disabled{opacity:.55}");
-  add(panel,'h2','학습 알림');
-  add(panel,'p',(options.demo===true?'개발 미리보기 · 합성 데이터 · 실제 발송 없음 · ':'카카오톡 나와의 채팅 · ')+core.WINDOW_LABEL+' (한국 시간) · '+core.DEFAULTS.intervalMinutes+'분마다 신규 토픽 최대 '+core.DEFAULTS.maxTopicsPerSlot+'개 · 발송 완료는 학습 완료와 별도');
-  const account=add(panel,'p','카카오 계정: 확인 중');
+  add(panel,'h2',isTelegram?'텔레그램 자동 학습 알림':'학습 알림');
+  add(panel,'p',(options.demo===true?'개발 미리보기 · 합성 데이터 · 실제 발송 없음 · ':(isTelegram?'텔레그램 개인 봇 채팅방 · ':'카카오톡 나와의 채팅 · '))+core.WINDOW_LABEL+' (한국 시간) · '+core.DEFAULTS.intervalMinutes+'분마다 신규 토픽 최대 '+core.DEFAULTS.maxTopicsPerSlot+'개 · 발송 완료는 학습 완료와 별도');
+  const account=add(panel,'p',(isTelegram?'텔레그램':'카카오')+' 계정: 확인 중');
   const state=add(panel,'p','서버 확인 중');state.setAttribute('role','status');state.setAttribute('aria-live','polite');
   const plan=el('select');panel.append(row('대상 학습계획',plan));
   const enabled=el('input');enabled.type='checkbox';panel.append(row('자동 발송 사용',enabled));
@@ -39,7 +40,11 @@
   const selectedCount=add(panel,'p','');selectedCount.setAttribute('aria-live','polite');
   function updateCount(){selectedCount.textContent='선택 '+checks.filter(c=>c.checked).length+'/8개 · 토픽명은 항상 포함됩니다.';}
   const actions=add(panel,'div');actions.className='actions';
-  const buttons={};for(const [k,name] of [['save','설정 저장'],['pause','자동 발송 중지'],['refresh','최신 설정 조회'],['preview','메시지 미리보기'],['connect','카카오 계정 연결'],['disconnect','계정 연결 해제'],['test','테스트 발송']]){const b=add(actions,'button',name);b.type='button';buttons[k]=b;}
+  const buttons={};for(const [k,name] of [['save','설정 저장'],['pause','자동 발송 중지'],['refresh','최신 설정 조회'],['preview','메시지 미리보기'],['connect',isTelegram?'텔레그램 봇 연결':'카카오 계정 연결'],['disconnect','계정 연결 해제'],['test','테스트 발송']]){const b=add(actions,'button',name);b.type='button';buttons[k]=b;}
+  const pairingText=isTelegram?add(panel,'p',''):null;
+  const finishPair=isTelegram?add(actions,'button','텔레그램 연결 확인'):null;
+  if(finishPair){finishPair.type='button';finishPair.disabled=true;buttons.disconnect.hidden=true;}
+  let pairingCode=null;
   const summary=add(panel,'p','오늘의 발송 현황: 확인 중');
   const next=add(panel,'p','다음 확인 예정: —');
   const progress=add(panel,'progress');progress.max=1;progress.value=0;progress.setAttribute('aria-label','오늘의 발송 진행률');
@@ -60,7 +65,8 @@
   function updateControls(){
    if(disposed)return;
    const available=availablePlans(snapshot),hasPlan=available.some(p=>p.id===plan.value),connected=snapshot?.account?.connected===true;
-   const allow=hasPlan&&connected&&snapshot?.releaseReady===true;
+   const kakaoSuspended=!isTelegram&&snapshot?.automaticChannel==='TELEGRAM';
+   const allow=!kakaoSuspended&&hasPlan&&connected&&snapshot?.releaseReady===true;
    if(!allow&&enabled.checked&&!snapshot?.settings?.enabled)enabled.checked=false;
    for(const control of [plan,order,...checks,defaultsButton,allButton,noneButton])control.disabled=busy||!snapshot||stale;
    interval.disabled=true;updateCount();
@@ -72,9 +78,10 @@
    todayButton.disabled=historyButton.disabled||!snapshot?.date||!hasPlan||dirty||!snapshot.settings||snapshot.settings.planId!==plan.value;
    historyNext.disabled=historyButton.disabled||historyOffset===null;
    buttons.pause.disabled=busy||!snapshot||stale||snapshot.settings?.enabled!==true;
-   buttons.connect.disabled=busy||!snapshot||stale||connected||typeof transport.begin!=='function';
+   buttons.connect.disabled=busy||!snapshot||stale||connected||(isTelegram&&snapshot.pairingReady!==true)||typeof transport.begin!=='function';
+   if(finishPair)finishPair.disabled=busy||!snapshot||stale||connected||!pairingCode||typeof transport.finish!=='function';
    buttons.disconnect.disabled=busy||!snapshot||stale||!connected||typeof transport.disconnect!=='function';
-   buttons.test.disabled=busy||!snapshot||stale||dirty||!hasPlan||!connected||snapshot.testReady!==true||typeof transport.test!=='function';
+   buttons.test.disabled=kakaoSuspended||busy||!snapshot||stale||dirty||!hasPlan||!connected||snapshot.testReady!==true||typeof transport.test!=='function';
   }
   function render(s){
    if(!s||!Number.isSafeInteger(s.settingsVersion)||s.settingsVersion<0)throw Error('설정 응답 확인 실패');
@@ -84,17 +91,18 @@
    for(const p of list){const o=add(plan,'option',p.name+' · '+p.rounds+'회독'+(p.start&&p.end?' · '+p.start+'~'+p.end:'')+(list.filter(x=>x.name===p.name&&x.rounds===p.rounds).length>1?' · '+p.id:''));o.value=p.id;}
    // Never silently pick a different plan when a saved selection disappears.
    const chosen=s.settings?s.settings.planId:s.defaultPlanId;
-   plan.value=list.some(p=>p.id===chosen)?chosen:(!s.settings&&!s.defaultPlanId&&list.length===1?list[0].id:'');
+   plan.value=list.some(p=>p.id===chosen)?chosen:(!isTelegram&&!s.settings&&!s.defaultPlanId&&list.length===1?list[0].id:'');
    enabled.checked=old.enabled===true;interval.value=String(core.DEFAULTS.intervalMinutes);order.value=old.selectionOrder;
    for(const c of checks)c.checked=old.fields.includes(c.value);
-   account.textContent='카카오 계정: '+(s.account?.connected===true?'연결됨'+(s.account.refreshExpired?' · 재인증 필요':''):'미연동');
+   account.textContent=(isTelegram?'텔레그램':'카카오')+' 계정: '+(s.account?.connected===true?'연결됨'+(s.account.refreshExpired?' · 재인증 필요':''):'미연동');
    const stats=s.stats||{},total=Number(stats.assigned),done=Number(stats.confirmed);
    if(typeof s.date==='string'&&!historyDate.value)historyDate.value=s.date;
    next.textContent='다음 확인 예정: '+(Number.isSafeInteger(s.nextCheckAt)?new Intl.DateTimeFormat('ko-KR',{timeZone:'Asia/Seoul',hour:'2-digit',minute:'2-digit',hour12:false}).format(new Date(s.nextCheckAt))+' 이후 (예상)':'—');
    progress.max=Number.isSafeInteger(total)&&total>0?total:1;
    progress.value=Number.isSafeInteger(done)&&done>=0?Math.min(done,progress.max):0;
    summary.textContent=Number.isSafeInteger(total)&&Number.isSafeInteger(done)?'오늘 배정 '+total+' · 발송 완료 '+done+' · 미발송 '+Math.max(0,total-done)+' · 확인 필요 '+(Number(stats.unknown)||0)+' · 거절 '+(Number(stats.rejected)||0):'오늘의 발송 현황: 실제 계획 확인 필요';
-   state.textContent=!list.length?'검증된 학습계획이 없습니다. 클라우드 동기화를 확인하세요.':s.settings&&!list.some(p=>p.id===s.settings.planId)?'저장된 대상 계획을 찾을 수 없습니다. 다른 계획을 명시적으로 선택하고 저장하세요.':s.schedulePolicyReady===false?'새 발송 시간·수량 설정을 저장해야 자동 발송할 수 있습니다.':s.releaseReady===true?'최신 서버 설정을 확인했습니다.':'자동 발송 활성화 조건이 충족되지 않았습니다.';
+   if(isTelegram&&s.account?.connected===true){pairingCode=null;pairingText.textContent='등록된 개인 봇 채팅방에만 전송합니다.';}
+   state.textContent=s.automaticChannel==='TELEGRAM'?'카카오톡 발송 잠정 중단 · 자동 및 테스트 발송 잠금 · 기존 계정·설정·이력 유지':isTelegram&&s.releaseReady===true&&s.schedulerReady!==true?'설정 저장 가능 · 스케줄러 승인 또는 전환일 도래 대기'+(s.cutoverDate?' ('+s.cutoverDate+')':''):!list.length?'검증된 학습계획이 없습니다. 클라우드 동기화를 확인하세요.':s.settings&&!list.some(p=>p.id===s.settings.planId)?'저장된 대상 계획을 찾을 수 없습니다. 다른 계획을 명시적으로 선택하고 저장하세요.':s.schedulePolicyReady===false?'새 발송 시간·수량 설정을 저장해야 자동 발송할 수 있습니다.':s.releaseReady===true?'최신 서버 설정을 확인했습니다.':'자동 발송 활성화 조건이 충족되지 않았습니다.';
    updateControls();
   }
   async function perform(work){
@@ -126,11 +134,17 @@
   });
   buttons.preview.onclick=()=>perform(async()=>{
    const res=await transport.preview(settings());
-   if(!Array.isArray(res?.parts)||res.parts.some(p=>typeof p!=='string'||p.length>200))throw Error('preview response invalid');
-   preview.textContent=res.parts.map((p,i)=>'['+(i+1)+'/'+res.parts.length+']\n'+p).join('\n\n');
+   if(!Array.isArray(res?.parts)||res.parts.some(p=>typeof p!=='string'||p.length>messageLimit))throw Error('preview response invalid');
+   preview.textContent=res.parts.length?res.parts.map((p,i)=>'['+(i+1)+'/'+res.parts.length+']\n'+p).join('\n\n'):'오늘 배정된 발송 가능 토픽이 없습니다.';
   });
   buttons.connect.onclick=()=>{
    if(busy||disposed)return;
+   if(isTelegram)return perform(async()=>{
+    const r=await transport.begin();
+    if(r?.ok!==true||typeof r.code!=='string'||!/^[a-f0-9]{32}$/.test(r.code))throw Error('pairing response invalid');
+    pairingCode=r.code;pairingText.textContent='본인의 텔레그램 봇 채팅방에 /start '+pairingCode+' 를 보내고 10분 안에 연결 확인을 누르세요.';
+    state.textContent='개인 채팅방 확인 대기';
+   });
    if(typeof options.prepareAuthorization==='function'&&options.prepareAuthorization()!==true)return;
    return perform(async()=>{
     try{
@@ -142,6 +156,11 @@
     }catch(e){options.cancelAuthorization?.();throw e;}
    });
   };
+  if(finishPair)finishPair.onclick=()=>perform(async()=>{
+   const r=await transport.finish();
+   if(r?.connected!==true)throw Error('Telegram pairing held');
+   pairingCode=null;pairingText.textContent='개인 채팅방 연결 완료';render(await transport.snapshot());state.textContent='텔레그램 연결 완료 · 자동 발송은 별도 승인 필요';
+  });
   buttons.disconnect.onclick=()=>perform(async()=>{
    if(typeof options.confirmDisconnect!=='function'||options.confirmDisconnect()!==true)return;
    const r=await transport.disconnect();render(await transport.snapshot());
@@ -151,7 +170,7 @@
    if(typeof options.confirmTest!=='function'||options.confirmTest()!==true)return;
    const r=await transport.test({expectedVersion:snapshot.settingsVersion});
    render(await transport.snapshot());
-   state.textContent=r?.confirmed===true?'테스트 메시지 API 성공 응답 확인':r?.unknown===true?'테스트 발송 결과 불명 · 자동 재전송하지 않습니다.':'테스트 발송 미확인';
+   state.textContent=r?.confirmed===true||(isTelegram&&r?.state==='confirmed')?'테스트 메시지 API 성공 응답 확인':r?.unknown===true||(isTelegram&&r?.state==='unknown')?'테스트 발송 결과 불명 · 자동 재전송하지 않습니다.':'테스트 발송 미확인';
   });
   const states={confirmed:'API 수락',pending:'미발송/부분 완료',unknown:'확인 필요',rejected:'거절',unreserved:'예약 전 미발송','source-unavailable':'원문 누락/학습 제외','duplicate-held':'중복 방지 보류'};
   async function showHistory(offset){
@@ -161,7 +180,7 @@
    if(r?.date!==date||!Array.isArray(r.rows)||r.rows.length>20||!Number.isSafeInteger(r.total))throw Error('history response invalid');
    historyOffset=Number.isSafeInteger(r.nextOffset)&&r.nextOffset>offset?r.nextOffset:null;
    historyText.textContent=(r.total+'건 · '+date+'\n')+(r.rows.length?r.rows.map(j=>String(j.topicId)+' '+String(j.topicName)+' · '+(states[j.status]||'확인 필요')+(j.partCount?' · '+(j.confirmedParts??'—')+'/'+j.partCount+'편':'')+(j.heldDate?' · 기존 예약 '+j.heldDate:'')+(Array.isArray(j.reviewParts)&&j.reviewParts.length?' · 확인할 분할 '+j.reviewParts.map(p=>p.part+'('+states[p.state]+')').join(', '):'')).join('\n'):(historyScope?'오늘 미발송·확인 필요 토픽 없음':'예약 이력 없음'));
-   if(historyScope)historyText.textContent+='\n\n불명·거절은 카카오톡 나와의 채팅에서 직접 대조하세요. 자동 재전송이나 학습 완료 처리를 하지 않습니다.';
+   if(historyScope)historyText.textContent+='\n\n불명·거절은 '+(isTelegram?'텔레그램 봇 채팅방':'카카오톡 나와의 채팅')+'에서 직접 대조하세요. 자동 재전송이나 학습 완료 처리를 하지 않습니다.';
   }
   historyDate.addEventListener('change',()=>{historyOffset=null;historyScope='';historyText.textContent='이력 조회를 선택하세요.';updateControls();});
   historyButton.onclick=()=>perform(()=>{historyScope='';return showHistory(0);});
