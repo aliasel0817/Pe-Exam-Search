@@ -158,6 +158,113 @@ test('final source guard cannot cross the hard window or runtime deadline before
  }
 });
 
+
+// Stable-cadence v3 automatic-only path. All clocks, source reads and I/O are
+// synthetic. The legacy Kakao and direct test-send path remain unchanged.
+function v3Tick(f,at,delay=0){
+ f.setNow(at+delay);f.deps.invocationStartedAt=at;f.deps.executionDeadline=at+30000;f.deps.finalNetworkGuard=true;
+ return f.run();
+}
+test('v2 stored claim migrates without loss; slightly early next timer is accepted',()=>{
+ const f=fixture(),t=Date.parse(date+'T08:04:50+09:00');
+ const old=legacy.withProfile({...tg.profile,stableCadence:false,efficientAutomatic:false});
+ f.setNow(t);f.deps.executionDeadline=t+30000;
+ assert.equal(old.runTick(f.store,owner,f.deps).confirmedParts,2);
+ const next=t+295000;
+ f.setNow(next);f.deps.executionDeadline=next+30000;
+ assert.equal(old.runTick(f.store,owner,f.deps).reason,'rate-held');
+ assert.equal(v3Tick(f,next,5000).confirmedParts,1);
+ assert.equal(f.calls.length,3);
+ assert.equal(v3Tick(f,next+10000).reason,'rate-held');
+});
+test('v3 journal receipt and slot remain readable by v2; no replay after rollback',()=>{
+ const f=fixture(),t=start+285000;
+ assert.equal(v3Tick(f,t,4000).confirmedParts,2);
+ const old=legacy.withProfile({...tg.profile,stableCadence:false,efficientAutomatic:false});
+ f.setNow(t+30000);f.deps.executionDeadline=t+60000;
+ assert.equal(old.runTick(f.store,owner,f.deps).reason,'rate-held');
+ f.setNow(t+300000);f.deps.executionDeadline=t+330000;
+ assert.equal(old.runTick(f.store,owner,f.deps).confirmedParts,1);
+ assert.equal(f.calls.length,3);
+ assert.equal(v3Tick(f,t+600000).reason,'nothing-to-send');
+ assert.equal(new Set(f.calls.map(c=>c.payload.reply_markup.inline_keyboard[0][0].url)).size,3);
+});
+
+test('stable slot uses invocation start, and blocks adjacent-boundary bursts across plans',()=>{
+ const f=fixture(),t=Date.parse(date+'T08:04:45+09:00');
+ assert.equal(v3Tick(f,t,18000).confirmedParts,2);
+ const slot=[...f.store.state].find(([k])=>k.startsWith('slot|'))[1];
+ assert.equal(JSON.parse(slot.claimedKey)[3],480);assert.equal(slot.claimedAt,t);
+ const s=f.service.readSettings(f.store,owner);
+ assert.equal(f.service.saveSettings(f.store,owner,s.version,{...s.settings,planId:'synthetic-other'}).ok,true);
+ assert.equal(v3Tick(f,t+24000).reason,'rate-held');
+ assert.equal(f.calls.length,2);
+ assert.equal(f.service.saveSettings(f.store,owner,s.version+1,s.settings).ok,true);
+ assert.equal(v3Tick(f,t+295000,7000).confirmedParts,1);
+});
+test('optimized automatic preserves fresh final source checks, deadline, private binding and receipt',()=>{
+ for(const reason of ['plan-changed','topic-ineligible','not-ready','runtime-deadline','outside-window']){
+  const f=fixture(),t=Date.parse(date+(reason==='outside-window'?'T17:59:50+09:00':'T08:04:45+09:00'));
+  let changed=false;
+  const exclusive=f.store.exclusive.bind(f.store);
+  f.store.exclusive=fn=>exclusive(tx=>fn({...tx,commit(changes){
+   tx.commit(changes);
+   if(!changed&&changes.some(c=>c.value.state==='sending')){
+    changed=true;
+    if(reason==='plan-changed')f.deps.isPlanCurrent=()=>false;
+    if(reason==='topic-ineligible')f.deps.isTopicEligible=()=>false;
+    if(reason==='not-ready')f.setApproved(false);
+    if(reason==='runtime-deadline')f.setNow(t+31000);
+    if(reason==='outside-window')f.setNow(t+11000);
+   }
+  }}));
+  const r=v3Tick(f,t);assert.equal(r.reserved,1,reason);assert.equal(r.attempted,0,reason);assert.equal(f.calls.length,0,reason);
+  assert.equal(r.deferredReason,reason);
+  assert.equal(f.service.status(f.store,owner,date).pending,1);
+ }
+ const f=fixture();let planChecks=0,eligibilityChecks=0;
+ f.deps.isPlanCurrent=()=>{planChecks++;return true;};
+ f.deps.isTopicEligible=()=>{eligibilityChecks++;return true;};
+ assert.equal(v3Tick(f,start+10000).confirmedParts,2);
+ assert.equal(planChecks,5);assert.equal(eligibilityChecks,2);
+ assert.equal(f.service.status(f.store,owner,date).confirmed,2);
+});
+test('optimized journal failure after attempted send stays uncertain, never replays blindly',()=>{
+ const f=fixture(),t=start+10000,exclusive=f.store.exclusive.bind(f.store);
+ let fail=true;
+ f.store.exclusive=fn=>exclusive(tx=>fn({...tx,commit(changes){
+  if(fail&&changes.some(c=>c.value.state==='confirmed')){fail=false;throw Error('synthetic receipt storage failure');}
+  tx.commit(changes);
+ }}));
+ assert.throws(()=>v3Tick(f,t),/receipt storage failure/);assert.equal(f.calls.length,1);
+ assert.equal(f.service.status(f.store,owner,date).unknown,1);
+ assert.equal(v3Tick(f,t+300000).confirmedParts,2);
+ assert.equal(f.calls.length,3);assert.equal(f.service.status(f.store,owner,date).unknown,1);
+ assert.equal(new Set(f.calls.map(c=>c.payload.reply_markup.inline_keyboard[0][0].url)).size,3);
+});
+test('204-topic day with timer jitter and simulated slow source/storage completes without duplicates',()=>{
+ const f=fixture(),ids=Array.from({length:204},(_,i)=>'T'+String(i+1).padStart(4,'0'));
+ const p={...plan,days:[{date,round:1,ids}]},t0=start+285000;
+ const delay=ms=>f.setNow(f.deps.now()+ms);
+ f.deps.loadVerifiedPlan=()=>{delay(2400);return p;};
+ f.deps.isPlanCurrent=()=>{delay(550);return true;};
+ f.deps.loadTopic=(_o,id)=>{delay(950);return {...topics.get('T0001'),topicId:id,topicName:'Synthetic '+id};};
+ f.deps.isTopicEligible=(_o,id)=>{delay(850);return ids.includes(id);};
+ const send=f.deps.sendSelf;f.deps.sendSelf=(...a)=>{delay(300);const out=send(...a);delay(900);return out;};
+ const ex=f.store.exclusive.bind(f.store);f.store.exclusive=fn=>ex(tx=>fn({...tx,commit(changes){delay(800);tx.commit(changes);}}));
+ let maxMs=0,totalMs=0;
+ for(let i=0;i<102;i++){
+  const at=t0+i*300000+[0,-4000,6000,-2000,3000][i%5],r=v3Tick(f,at,3000+(i%3)*1800);
+  assert.equal(r.confirmedParts,2,'slot '+i+' '+JSON.stringify(r));
+  assert.equal(r.reserved,2);assert.equal(r.held,0);
+  const elapsed=f.deps.now()-at;maxMs=Math.max(maxMs,elapsed);totalMs+=elapsed;assert(elapsed<30000);
+ }
+ assert.equal(f.calls.length,204);assert.equal(new Set(f.calls.map(c=>c.payload.reply_markup.inline_keyboard[0][0].url)).size,204);
+ assert.equal(f.service.status(f.store,owner,date).confirmed,204);
+ assert.equal(v3Tick(f,t0+102*300000).reason,'nothing-to-send');
+ console.log('SYNTHETIC_204_DAY maxMs='+maxMs+' meanMs='+Math.round(totalMs/102));
+});
+
 test('separate service histories and default profile',()=>{
  const f=fixture();f.run();const kakao=memory();legacy.saveSettings(kakao,owner,0,settings);
  assert.equal(legacy.status(kakao,owner,date).reserved,0);assert.equal(f.service.status(f.store,owner,date).confirmed,2);
