@@ -72,6 +72,57 @@ test('scheduler sends two topics, accounts before request, no same-slot duplicat
  assert.equal(f.run().reason,'rate-held');f.setNow(start+300000);assert.equal(f.run().confirmedParts,1);
  assert.equal(f.service.status(f.store,owner,date).confirmed,3);f.setNow(start+600000);assert.equal(f.run().reason,'nothing-to-send');assert.equal(f.calls.length,3);
 });
+// Reproduce the observed 15:44:45 trigger, reservation and guard crossing 15:45.
+function delayAfterSendingMarker(f,when){
+ const exclusive=f.store.exclusive.bind(f.store);let delayed=false;
+ f.store.exclusive=fn=>exclusive(tx=>fn({...tx,commit(changes){
+  tx.commit(changes);
+  if(!delayed&&changes.some(c=>c.value.state==='sending')){delayed=true;f.setNow(when);}
+ }}));
+}
+test('late Telegram slot completes within the existing runtime deadline; old behavior reproduces pending',()=>{
+ const t=Date.parse(date+'T15:44:47.834+09:00');
+ const old=fixture();old.setNow(t);old.deps.executionDeadline=t+30000;delayAfterSendingMarker(old,t+14000);
+ const strict=legacy.withProfile({...tg.profile,completeClaimWithinRuntime:false});
+ const blocked=strict.runTick(old.store,owner,old.deps);
+ assert.equal(blocked.reserved,1);assert.equal(blocked.attempted,0);assert.equal(old.calls.length,0);
+ assert.equal(strict.status(old.store,owner,date).pending,1);
+ const f=fixture();f.setNow(t);f.deps.executionDeadline=t+30000;delayAfterSendingMarker(f,t+14000);
+ const sent=f.run();assert.equal(sent.reserved,2);assert.equal(sent.attempted,2);assert.equal(sent.confirmedParts,2);
+ assert.equal(f.calls.length,2);assert.ok(f.calls[0].at>Date.parse(date+'T15:45:00+09:00'));
+ assert.equal(f.run().reason,'rate-held');
+ f.setNow(t+300000);f.deps.executionDeadline=t+330000;
+ assert.equal(f.run().confirmedParts,1);assert.equal(f.calls.length,3);
+ assert.equal(new Set(f.calls.map(c=>c.payload.reply_markup.inline_keyboard[0][0].url)).size,3);
+ // The already-persisted pending job produced by the old version is resumable.
+ old.setNow(t+300000);old.deps.executionDeadline=t+330000;
+ const resumed=old.run();assert.equal(resumed.confirmedParts,3);assert.equal(resumed.reserved,2);
+ assert.equal(old.calls.length,3);assert.equal(new Set(old.calls.map(c=>c.payload.reply_markup.inline_keyboard[0][0].url)).size,3);
+});
+test('late plan verification does not waste a Telegram slot if runtime and day still valid',()=>{
+ const f=fixture(),t=Date.parse(date+'T15:44:59+09:00');f.setNow(t);f.deps.executionDeadline=t+30000;
+ const load=f.deps.loadVerifiedPlan;f.deps.loadVerifiedPlan=(...a)=>{f.setNow(t+3000);return load(...a);};
+ assert.equal(f.run().confirmedParts,2);assert.equal(f.calls.length,2);
+});
+test('cross-slot completion never bypasses 18:00 or the runtime deadline',()=>{
+ for(const [time,delay,reason] of [['17:59:50',11000,'outside-window'],['15:44:47',31000,'runtime-deadline']]){
+  const f=fixture(),t=Date.parse(date+'T'+time+'+09:00');f.setNow(t);f.deps.executionDeadline=t+30000;delayAfterSendingMarker(f,t+delay);
+  const r=f.run();assert.equal(r.reserved,1);assert.equal(r.attempted,0);assert.equal(r.deferredReason,reason);assert.equal(f.calls.length,0);
+  assert.equal(f.service.status(f.store,owner,date).pending,1);
+ }
+});
+test('approval or plan revocation still stops a claimed Telegram message before network I/O',()=>{
+ for(const reason of ['not-ready','plan-changed']){
+  const f=fixture(),t=Date.parse(date+'T15:44:47+09:00');f.setNow(t);f.deps.executionDeadline=t+30000;
+  const exclusive=f.store.exclusive.bind(f.store);let changed=false;
+  f.store.exclusive=fn=>exclusive(tx=>fn({...tx,commit(changes){
+   tx.commit(changes);
+   if(!changed&&changes.some(c=>c.value.state==='sending')){changed=true;if(reason==='not-ready')f.setApproved(false);else f.deps.isPlanCurrent=()=>false;}
+  }}));
+  const r=f.run();assert.equal(r.reserved,1);assert.equal(r.attempted,0);assert.equal(r.deferredReason,reason);assert.equal(f.calls.length,0);
+ }
+});
+
 test('disabled gate and end window prevent network',()=>{
  const f=fixture();f.setApproved(false);assert.equal(f.run().reason,'not-ready');assert.equal(f.calls.length,0);
  f.setApproved(true);f.setNow(Date.parse(date+'T18:00:00+09:00'));assert.equal(f.run().reason,'outside-window');assert.equal(f.calls.length,0);
@@ -98,6 +149,15 @@ test('trusted lock and deadline guard enforced',()=>{
  f.store.exclusive(()=>{assert.equal(f.transport.sendSelf(owner,'x',start,()=>true,'T0001').notAttempted,true);assert.equal(f.transport.sendSelf(owner,'x',start+10000,()=>false,'T0001').notAttempted,true);});
  assert.equal(f.calls.length,0);
 });
+test('final source guard cannot cross the hard window or runtime deadline before API I/O',()=>{
+ for(const [startAt,endAt] of [[date+'T17:59:59+09:00',date+'T18:00:00+09:00'],[date+'T15:44:59+09:00',date+'T15:45:00+09:00']]){
+  const f=fixture(),end=Date.parse(endAt);f.setNow(Date.parse(startAt));
+  let checks=0;
+  f.store.exclusive(()=>assert.equal(f.transport.sendSelf(owner,'synthetic',end,()=>{if(++checks===3)f.setNow(end);return true;},'T0001').notAttempted,true));
+  assert.equal(checks,3);assert.equal(f.calls.length,0);
+ }
+});
+
 test('separate service histories and default profile',()=>{
  const f=fixture();f.run();const kakao=memory();legacy.saveSettings(kakao,owner,0,settings);
  assert.equal(legacy.status(kakao,owner,date).reserved,0);assert.equal(f.service.status(f.store,owner,date).confirmed,2);

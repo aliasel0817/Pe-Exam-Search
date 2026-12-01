@@ -82,6 +82,9 @@
       if(!record?.settings?.enabled)return result;
       const settings=core.cleanSettings(record.settings),now=deps.now();
       const cutoff=Number.isSafeInteger(deps.executionDeadline)?deps.executionDeadline:Infinity;
+      // Server-only opt-in. A Telegram claim may finish in the next wall-clock slot,
+      // but never beyond the existing finite runtime ticket or end of the day window.
+      const finishClaim=profile?.completeClaimWithinRuntime===true&&Number.isSafeInteger(cutoff);
       if(now>=cutoff)return {...result,reason:'runtime-deadline'};
       if(typeof deps.scheduleAllowed==='function'&&deps.scheduleAllowed(settings)!==true)return {...result,reason:'schedule-settings-required'};
       const slot=core.slotAt(now,settings.intervalMinutes);
@@ -95,7 +98,9 @@
       const proposal=core.proposeSlot({settings,now,ownerId:owner,plan,records:jobs,claimedSlotKeys:last?[last.claimedKey]:[]});
       if(!['ready','nothing-to-send'].includes(proposal.reason))return {...result,reason:proposal.reason};
       const day=plan.days.find(d=>d.date===slot.date);
-      const deadline=Math.min(cutoff,Date.parse(slot.date+'T00:00:00+09:00')+Math.min(core.END,slot.scheduledMinute+settings.intervalMinutes)*60000);
+      const end=core.windowBounds(slot.date).end;
+      const deadline=Math.min(cutoff,finishClaim?end:Date.parse(slot.date+'T00:00:00+09:00')+Math.min(core.END,slot.scheduledMinute+settings.intervalMinutes)*60000);
+      const validClaimSlot=n=>n.inWindow&&n.date===slot.date&&(finishClaim||n.index===slot.index);
       if(deps.isPlanCurrent(owner,plan)!==true)return {...result,reason:'plan-changed'};
       // Only current day's still-assigned pending jobs may resume.
       const due=jobs.filter(j=>j.planId===settings.planId&&j.date===slot.date&&j.round===day.round&&day.ids.includes(j.topicId)&&j.status!=='confirmed');
@@ -108,14 +113,16 @@
       if(!pending.length&&!proposal.candidates.length)return {...result,reason:'nothing-to-send'};
       // Claim durable slot before any external call. Crash here loses a slot, not a message.
       const fresh=core.slotAt(deps.now(),settings.intervalMinutes);
-      if(deps.now()>=deadline||!fresh.inWindow||fresh.date!==slot.date||fresh.index!==slot.index)return {...result,reason:'slot-expired'};
+      if(deps.now()>=deadline||!validClaimSlot(fresh))return {...result,reason:'slot-expired'};
       tx.commit([patch(slotKey(owner),{claimedKey:proposal.slotKey,nextEligibleAt:now+settings.intervalMinutes*60000,settingsVersion:record.version})]);
       let pendingVisited=0,stop=false;
+      function defer(reason){if(finishClaim&&!result.deferredReason)result.deferredReason=reason;return false;}
+      function timeAllowed(){const at=deps.now();return at>=deadline?defer(at>=end?'outside-window':'runtime-deadline'):true;}
       function stillCurrent(){
         const n=core.slotAt(deps.now(),settings.intervalMinutes);
-        return deps.now()<deadline&&n.inWindow&&n.date===slot.date&&n.index===slot.index&&deps.isPlanCurrent(owner,plan)===true&&deps.now()<deadline;
+        return timeAllowed()&&(validClaimSlot(n)||defer('outside-window'))&&(deps.isPlanCurrent(owner,plan)===true||defer('plan-changed'))&&timeAllowed();
       }
-      function canSend(){return stillCurrent()&&deps.ready(owner)===true;}
+      function canSend(){return stillCurrent()&&(deps.ready(owner)===true||defer('not-ready'));}
       function eligibleTopic(id){
         if(typeof deps.isTopicEligible==='function')return deps.isTopicEligible(owner,id)===true;
         return deps.loadTopic(owner,id)?.topicId===id;
@@ -142,7 +149,7 @@
             if(!notAttempted)outcome=classify(reply?.httpStatus,reply?.body);
           }catch(_){/* request may have reached Kakao; do not retry */}
           if(!['confirmed','rejected','unknown'].includes(outcome))outcome='unknown';
-          if(notAttempted){tx.commit([patch(r.key,{...r.value,state:'pending'})]);stop=true;return;}
+          if(notAttempted){tx.commit([patch(r.key,{...r.value,state:'pending'})]);defer('transport-not-attempted');stop=true;return;}
           result.attempted++;
           tx.commit([patch(r.key,{...r.value,state:outcome})]);
           if(outcome==='confirmed')result.confirmedParts++;
