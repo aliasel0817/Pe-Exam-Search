@@ -114,6 +114,7 @@ test('GAS build deterministic and inert on load; signed HTTP routes and no auto 
   assert.equal(typeof context.doGet,'function');assert.equal(typeof context.doPost,'function');assert.equal(typeof context.telegramScheduledTick,'function');
   assert.equal(typeof context.telegramBeginPairing,'function');assert.equal(typeof context.telegramPauseSchedule,'function');
   assert.equal(JSON.parse(fs.readFileSync(path.join(a,'appsscript.json'),'utf8')).timeZone,'Asia/Seoul');
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(a,'appsscript.json'),'utf8')).webapp,{executeAs:'USER_DEPLOYING',access:'ANYONE_ANONYMOUS'});
  }finally{fs.rmSync(temp,{recursive:true,force:true});}
 });
 test('GAS journal identity prevents sharing Kakao or MASTER workbook',()=>{
