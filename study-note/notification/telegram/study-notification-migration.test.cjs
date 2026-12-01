@@ -6,7 +6,7 @@ const base=require('../build-notification-gas.cjs'),tgBuild=require('./build-tel
 const client=require('../study-notification-client.js'),copy=x=>JSON.parse(JSON.stringify(x)),sha=s=>crypto.createHash('sha256').update(s).digest('hex'),mac=(s,k)=>crypto.createHmac('sha256',k).update(s).digest('hex');
 const date='2026-12-02',start=Date.parse(date+'T00:00:00+09:00'),owner='synthetic-owner',master='synthetic-master-000000000000',kid='synthetic-kakao-store-00000000',tid='synthetic-telegram-store-00000',kscript='synthetic-kakao-script-0000000',tscript='synthetic-telegram-script-0000';
 const ksecret='a'.repeat(64),tsecret='b'.repeat(64),token='12345678:'+'X'.repeat(40),planId='synthetic-plan',planName='제141회 정보관리 기술사 - 3회독 스케쥴링';
-let now=start+7*3600000+30*60000,groups=0,masterWrites=0,kCalls=[],tCalls=[],failK=false;
+let now=start+7*3600000+30*60000,groups=0,masterWrites=0,kCalls=[],tCalls=[];
 class Clock extends Date{static now(){return now;}}
 const headers=['transactionId','index','count','key','payloadJson','sha256'];
 const ph=['planId','name','start','end','rounds','activeRevision','nextRevision','activeHash','dayCount','slotCount','groupCount','progressSeq','status','createdAt','updatedAt','schemaVersion'];
@@ -47,7 +47,7 @@ function set(m,p,v){for(const [k,x] of Object.entries(v))m.set(p+k,x);}
 const kp=new Map(),tp=new Map(),mp=new Map();
 set(kp,'PE_NOTIFICATION_',{PROJECT_MODE:'DEDICATED_NOTIFICATION',EXPECTED_SCRIPT_ID:kscript,MASTER_ID:master,PRIVATE_STORE_ID:kid,OWNER_ID:owner,TARGET_PLAN_ID:planId,RELAY_SECRET:ksecret,STATE_SECRET:'c'.repeat(64),
  KAKAO_CLIENT_ID:'synthetic-client',KAKAO_CLIENT_SECRET:'synthetic-client-secret',KAKAO_APP_ID:'12345',KAKAO_REDIRECT_URI:'https://aliasel0817.github.io/Pe-Exam-Search/study-note/notification/kakao-callback.html',
- LINK_URL:'https://aliasel0817.github.io/Pe-Exam-Search/study-note/study-note.html',DAILY_BUDGET:'600',MONTHLY_BUDGET:'18600',HTTP_APPROVED:'YES',RELEASE_APPROVED:'NO',SCHEDULER_APPROVED:'NO',TEST_APPROVED:'NO',MANUAL_APPROVED:'NO'});
+ LINK_URL:'https://aliasel0817.github.io/Pe-Exam-Search/study-note/study-note.html',DAILY_BUDGET:'600',MONTHLY_BUDGET:'18600',HTTP_APPROVED:'YES',RELEASE_APPROVED:'NO',SCHEDULER_APPROVED:'NO',TEST_APPROVED:'NO'});
 kp.set('PE_NOTIFICATION_PRIVATE_VAULT_'+sha(owner),JSON.stringify({schema:1,boundId:'987654321',armed:false,pending:null,token:{accessToken:'synthetic-k-access',accessUntil:now+12*3600000,refreshToken:'synthetic-k-refresh',refreshUntil:now+86400000},budget:null}));
 set(tp,'PE_TELEGRAM_',{PROJECT_MODE:'DEDICATED_TELEGRAM',EXPECTED_SCRIPT_ID:tscript,MASTER_ID:master,PRIVATE_STORE_ID:tid,OWNER_ID:owner,RELAY_SECRET:tsecret,BOT_TOKEN:token,DAILY_BUDGET:'600',MONTHLY_BUDGET:'18600',
  HTTP_APPROVED:'NO',RELEASE_APPROVED:'NO',SCHEDULER_APPROVED:'NO',TEST_APPROVED:'NO',CUTOVER_APPROVED:'NO',NOT_BEFORE_DATE:date});
@@ -58,7 +58,7 @@ const kg=gas(kp,kscript,(url,o)=>{
  assert.equal(url,'https://kapi.kakao.com/v2/api/talk/memo/default/send');assert.equal(o.headers.Authorization,'Bearer synthetic-k-access');
  const template=JSON.parse(new URLSearchParams(o.payload).get('template_object'));
  assert.equal(template.object_type,'text');assert.ok(template.text.length<=200);assert.ok(/\?topicId=T\d{4}$/.test(template.link.web_url));
- kCalls.push(copy(template));return failK?response(500,{code:-1}):response(200,{result_code:0});
+ kCalls.push(copy(template));return response(200,{result_code:0});
 });
 vm.runInContext(base.combine(base.dedicated),kg);
 const tg=gas(tp,tscript,(url,o)=>{
@@ -97,34 +97,37 @@ check('authenticated namespace, disabled HTTP, owner and browser nonce replay',(
  assert.deepEqual(post(tg,sender.request('telegramsnapshot',sha('binding'),{})),{ok:false});
  mp.set('PE_TELEGRAM_RELAY_SECRET',ksecret);assert.throws(()=>call('telegramsnapshot'));mp.set('PE_TELEGRAM_RELAY_SECRET',tsecret);
 });
-check('manual gates, explicit consent, hash, server-only source and outside automatic window',()=>{
+let kakaoRowsBeforeMigration;
+check('Kakao existing account/settings retained; removed manual actions not routed',()=>{
+ assert.equal(mg.PN4_isNotificationPost_('notificationmanualpreview'),false);
+ assert.equal(mg.PN4_isNotificationPost_('notificationmanualsend'),false);
  assert.throws(()=>call('notificationmanualpreview',{topicId:'T0001',fields:settings.fields}));
- kp.set('PE_NOTIFICATION_MANUAL_APPROVED','YES');
- const p=call('notificationmanualpreview',{topicId:'T0001',fields:settings.fields});
- assert.equal(p.canSend,true);assert.ok(p.parts.length>1);assert.equal(kCalls.length,0);
- assert.throws(()=>call('notificationmanualsend',{topicId:p.topicId,fields:p.fields,hash:p.hash,confirm:false}));
- assert.throws(()=>call('notificationmanualsend',{topicId:p.topicId,fields:p.fields,hash:'0'.repeat(64),confirm:true}));
- const r=call('notificationmanualsend',{topicId:p.topicId,fields:p.fields,hash:p.hash,confirm:true,text:'ATTACK',destination:'ATTACK'});
- assert.equal(r.ok,true);assert.equal(r.confirmedParts,p.parts.length);assert.deepEqual(kCalls.map(x=>x.text),p.parts);
- assert(kCalls.every(x=>x.link.web_url.endsWith('?topicId=T0001')));
- const count=kCalls.length;assert.equal(call('notificationmanualpreview',{topicId:p.topicId,fields:p.fields}).canSend,false);
- assert.equal(call('notificationmanualsend',{topicId:p.topicId,fields:p.fields,hash:p.hash,confirm:true}).reason,'manual-already-attempted');
- assert.equal(kCalls.length,count);
- assert.throws(()=>call('notificationmanualpreview',{topicId:'T0004',fields:[]}));
- assert.throws(()=>call('notificationmanualpreview',{topicId:'T9999',fields:[]}));
- assert.equal(call('notificationsnapshot').settings,null);
+ assert.throws(()=>call('notificationmanualsend',{topicId:'T0001',confirm:true}));
+ const s=call('notificationsnapshot');
+ assert.equal(s.account.connected,true);assert.equal(s.settings,null);
+ assert.equal(call('notificationsave',{expectedVersion:0,settings}).version,1);
+ const saved=call('notificationsnapshot');assert.equal(saved.account.connected,true);assert.equal(saved.settings.enabled,false);
+ kakaoRowsBeforeMigration=copy(kRows);
+ assert.equal(kCalls.length,0);
 });
-check('manual uncertain results held and changed original rejected without network',()=>{
- const p=call('notificationmanualpreview',{topicId:'T0002',fields:settings.fields});
- failK=true;const r=call('notificationmanualsend',{topicId:p.topicId,fields:p.fields,hash:p.hash,confirm:true});failK=false;
- assert.equal(r.unknown,true);const before=kCalls.length;
- assert.equal(call('notificationmanualpreview',{topicId:p.topicId,fields:p.fields}).canSend,false);
- assert.equal(call('notificationmanualsend',{topicId:p.topicId,fields:p.fields,hash:p.hash,confirm:true}).unknown,true);
- const q=call('notificationmanualpreview',{topicId:'T0003',fields:settings.fields});
- const old=topicRows[2][9];topicRows[2][9]='changed synthetic original';
- assert.throws(()=>call('notificationmanualsend',{topicId:q.topicId,fields:q.fields,hash:q.hash,confirm:true}));topicRows[2][9]=old;
- assert.equal(kCalls.length,before);
- kp.set('PE_NOTIFICATION_SCHEDULER_APPROVED','YES');assert.throws(()=>call('notificationmanualpreview',{topicId:'T0003',fields:[]}));kp.set('PE_NOTIFICATION_SCHEDULER_APPROVED','NO');
+check('Kakao migration marker independently blocks test and automatic send',()=>{
+ now=start+8*3600000+60000;
+ kp.set('PE_NOTIFICATION_TEST_APPROVED','YES');
+ // Test was ready under the original code; migration must suppress it.
+ assert.equal(call('notificationsnapshot').testReady,true);
+ mp.set('PE_NOTIFICATION_AUTOMATIC_CHANNEL','TELEGRAM');
+ assert.equal(call('notificationsnapshot').testReady,false);
+ assert.throws(()=>call('notificationtest',{expectedVersion:1,confirm:true}));
+ mp.delete('PE_NOTIFICATION_AUTOMATIC_CHANNEL');
+ kp.set('PE_NOTIFICATION_AUTOMATIC_CHANNEL','TELEGRAM');
+ assert.equal(call('notificationsnapshot').testReady,false);
+ assert.throws(()=>call('notificationtest',{expectedVersion:1,confirm:true}));
+ kp.set('PE_NOTIFICATION_RELEASE_APPROVED','YES');kp.set('PE_NOTIFICATION_SCHEDULER_APPROVED','YES');
+ assert.equal(kg.notificationScheduledTick().reason,'disabled');
+ assert.throws(()=>call('notificationsave',{expectedVersion:1,settings:{...settings,enabled:true}}));
+ kp.set('PE_NOTIFICATION_RELEASE_APPROVED','NO');kp.set('PE_NOTIFICATION_SCHEDULER_APPROVED','NO');kp.set('PE_NOTIFICATION_TEST_APPROVED','NO');
+ assert.equal(call('notificationhistory',{date,offset:0,limit:20}).total,0);
+ assert.deepEqual(kRows,kakaoRowsBeforeMigration);assert.equal(kCalls.length,0);
 });
 check('pairing challenge same authenticated session; no token or recipient in response',()=>{
  now=start+8*3600000+60000;
@@ -153,8 +156,9 @@ check('explicit cutover + main channel arbitration, actual tick, pause and indep
  tp.set('PE_TELEGRAM_RELEASE_APPROVED','YES');tp.set('PE_TELEGRAM_CUTOVER_APPROVED','YES');tp.set('PE_TELEGRAM_NOT_BEFORE_DATE','2026-12-03');
  assert.throws(()=>call('telegramsave',{expectedVersion:1,settings:{...settings,enabled:true}}));
  mp.set('PE_NOTIFICATION_AUTOMATIC_CHANNEL','TELEGRAM');
- assert.equal(call('notificationsnapshot').automaticChannel,'TELEGRAM');
- assert.throws(()=>call('notificationsave',{expectedVersion:0,settings:{...settings,enabled:true}}));
+ const suspended=call('notificationsnapshot');assert.equal(suspended.automaticChannel,'TELEGRAM');assert.equal(suspended.testReady,false);assert.equal(suspended.releaseReady,false);
+ assert.equal(suspended.account.connected,true);assert.equal(suspended.settings.enabled,false);
+ assert.throws(()=>call('notificationsave',{expectedVersion:1,settings:{...settings,enabled:true}}));
  assert.equal(call('telegramsave',{expectedVersion:1,settings:{...settings,enabled:true}}).version,2);
  tp.set('PE_TELEGRAM_SCHEDULER_APPROVED','YES');
  assert.equal(tg.telegramScheduledTick().reason,'disabled');assert.equal(sendCount(),1);
@@ -166,16 +170,18 @@ check('explicit cutover + main channel arbitration, actual tick, pause and indep
  kp.set('PE_NOTIFICATION_AUTOMATIC_CHANNEL','TELEGRAM');kp.set('PE_NOTIFICATION_RELEASE_APPROVED','YES');kp.set('PE_NOTIFICATION_SCHEDULER_APPROVED','YES');
  assert.equal(kg.notificationScheduledTick().reason,'disabled');kp.set('PE_NOTIFICATION_SCHEDULER_APPROVED','NO');
  const directK=relay.create({owner,now:()=>now,nonce:()=>sha(crypto.randomUUID()),mac:v=>mac(v,ksecret),consume:()=>false});
- const directReq=directK.request('save',sha('synthetic-binding'),{expectedVersion:0,settings:{...settings,enabled:true}});
+ const directReq=directK.request('save',sha('synthetic-binding'),{expectedVersion:1,settings:{...settings,enabled:true}});
  assert.equal(directK.verifyResponse(directReq,post(kg,directReq)).reason,'notification-request-failed');
- assert.equal(call('notificationmanualpreview',{topicId:'T0003',fields:[]}).canSend,true);
+ const directTest=directK.request('test',sha('synthetic-binding'),{expectedVersion:1,confirm:true});
+ assert.equal(directK.verifyResponse(directTest,post(kg,directTest)).reason,'notification-request-failed');
+ assert.equal(kCalls.length,0);
  assert.equal(call('telegramsave',{expectedVersion:2,settings}).version,3);
  now+=5*60000;assert.equal(tg.telegramScheduledTick().reason,'disabled');assert.equal(sendCount(),3);
  assert.equal(call('telegramsnapshot').settings.enabled,false);
 });
 check('actual journals separate, no MASTER mutation, no cross-channel key copies',()=>{
  const k=kg.StudyNotificationGasStore.replay(kRows.slice(1)),t=tg.StudyNotificationGasStore.replay(tRows.slice(1));
- assert([...k.keys()].every(k=>!k.startsWith('job|')));assert([...k.keys()].some(k=>k.startsWith('manual|')));
+ assert.deepEqual(kRows,kakaoRowsBeforeMigration);assert.equal(kCalls.length,0);assert.deepEqual([...k.keys()].filter(k=>k.startsWith('job|')||k.startsWith('test|')||k.startsWith('manual|')),[]);
  assert([...t.keys()].some(k=>k.startsWith('job|')));assert([...t.keys()].every(k=>!k.startsWith('manual|')));
  assert.equal(masterWrites,0);assert.equal(JSON.stringify([ps.data(),cs.data(),as.data()]),initialMaster);
  assert.equal(kp.get('PE_NOTIFICATION_RELAY_NONCES')!==undefined,true);assert.equal(tp.get('PE_TELEGRAM_RELAY_NONCES')!==undefined,true);
@@ -187,8 +193,9 @@ check('actual journals separate, no MASTER mutation, no cross-channel key copies
  const host={location:()=>location,getApiUrl:()=>endpoint,defaultApiUrl:endpoint,ensureActive:async()=>active,sendSecureMutation:async(_u,a,d)=>{calls.push({a,d});return {notificationVersion:1,notificationResult:{ok:true}};}};
  const t=client.createTransport(host);
  await assert.rejects(t.telegramSnapshot());assert.equal(calls.length,0);active=true;
- await t.telegramSnapshot();await t.manualSend({topicId:'T0001',fields:[],hash:'a'.repeat(64),confirm:true});
- assert.deepEqual(calls.map(c=>c.a),['telegramSnapshot','notificationManualSend']);
+ assert.equal(typeof t.manualSend,'undefined');assert.equal(typeof t.manualPreview,'undefined');
+ await t.telegramSnapshot();await t.telegramPreview(settings);
+ assert.deepEqual(calls.map(c=>c.a),['telegramSnapshot','telegramPreview']);
  location.origin='https://evil.invalid';await assert.rejects(t.telegramSnapshot());assert.equal(calls.length,2);
  groups++;console.log('PASS browser signed transport origin / ACTIVE / exact actions');
  console.log('M11_INTEGRATION_TEST_GROUPS='+groups);

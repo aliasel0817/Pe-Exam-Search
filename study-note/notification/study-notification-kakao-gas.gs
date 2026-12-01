@@ -47,7 +47,6 @@ var StudyNotificationKakaoGas=(function(){
    request:request,sleep:function(ms){must(ms>=0&&ms<=1000,'bounded sleep only');Utilities.sleep(ms);},
    approved:function(id){return id===owner&&props.getProperty('PE_NOTIFICATION_RELEASE_APPROVED')==='YES'&&host.approved(id)===true;},
    testApproved:function(id){return id===owner&&props.getProperty('PE_NOTIFICATION_TEST_APPROVED')==='YES'&&typeof host.testApproved==='function'&&host.testApproved(id)===true;},
-   manualApproved:function(id){return id===owner&&props.getProperty('PE_NOTIFICATION_MANUAL_APPROVED')==='YES'&&props.getProperty('PE_NOTIFICATION_SCHEDULER_APPROVED')==='NO'&&typeof host.manualApproved==='function'&&host.manualApproved(id)===true;},
    assertLocked:host.assertLocked};
   return StudyNotificationKakao.create({ownerId:owner,clientId:get('KAKAO_CLIENT_ID'),clientSecret:get('KAKAO_CLIENT_SECRET'),appId:get('KAKAO_APP_ID'),
    redirectUri:get('KAKAO_REDIRECT_URI'),linkUrl:get('LINK_URL'),dailyBudget:Number(get('DAILY_BUDGET')),monthlyBudget:Number(get('MONTHLY_BUDGET'))},deps);

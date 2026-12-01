@@ -55,9 +55,8 @@ async function checkOverflow(page,selector){const r=await page.$eval(selector,e=
      if(url!==normalizeApiUrl(DEFAULT_API_URL)||!q.active)throw Error('unexpected host');
      q.calls.push({action,data:JSON.parse(JSON.stringify(data))});let result;
      switch(action){
-      case 'notificationManualPreview':result={topicId:data.topicId,fields:data.fields,parts:['Synthetic current topic <>&'],hash:'a'.repeat(64),canSend:true};break;
-      case 'notificationManualSend':result={ok:true,confirmedParts:1,total:1};break;
       case 'notificationSnapshot':result=snapshot(false);break;
+      case 'notificationHistory':result={date:data.date,total:1,rows:[{topicId:'T0001',topicName:'Synthetic historical Kakao',status:'confirmed',partCount:1,confirmedParts:1}],nextOffset:null};break;
       case 'telegramSnapshot':result=snapshot(true);break;
       case 'telegramBegin':result={ok:true,code:'a'.repeat(32),expiresInSeconds:600};break;
       case 'telegramFinish':q.connected=true;result={ok:true,connected:true};break;
@@ -74,25 +73,14 @@ async function checkOverflow(page,selector){const r=await page.$eval(selector,e=
    });
    const calls=()=>page.evaluate(()=>window.__migrationQa.calls);
    assert.deepEqual(await calls(),[]);
-   const manual='#studyKakaoManualHost',tg='#studyTelegramPanelHost',kakao='#studyNotificationPanelHost';
-   await page.click('#studyKakaoManualBtn');await page.waitForSelector(manual+' .pe-manual-notification',{visible:true});
-   assert.equal(await (await button(page,manual,'카카오톡 전송')).evaluate(e=>e.disabled),true);
-   await checkOverflow(page,manual+' .pe-manual-notification');
-   await click(page,manual,'메시지 미리보기');await status(page,manual,'서버 원문 확인 완료');
-   assert.equal((await calls()).at(-1).data.topicId,'T0001');
-   await page.click(manual+' input[value="background"]');assert.equal(await (await button(page,manual,'카카오톡 전송')).evaluate(e=>e.disabled),true);
-   await click(page,manual,'메시지 미리보기');await status(page,manual,'서버 원문 확인 완료');
-   const before=(await calls()).length;
-   await click(page,manual,'카카오톡 전송');assert.equal((await calls()).length,before);
-   await page.evaluate(()=>window.__migrationQa.confirm=true);
-   await click(page,manual,'카카오톡 전송');await status(page,manual,'카카오 API 수락');
-   const sent=(await calls()).at(-1);assert.equal(sent.action,'notificationManualSend');assert.equal(sent.data.topicId,'T0001');assert.equal(sent.data.confirm,true);assert.ok(sent.data.fields.includes('background'));
-   assert.equal(await (await button(page,manual,'카카오톡 전송')).evaluate(e=>e.disabled),true);
-   await page.evaluate(()=>showTopicById('T0002'));await page.waitForFunction(()=>document.getElementById('studyKakaoManualHost').hidden);
+   const tg='#studyTelegramPanelHost',kakao='#studyNotificationPanelHost';
+   assert.equal(await page.$('#studyKakaoManualBtn'),null);assert.equal(await page.$('#studyKakaoManualHost'),null);
+   await page.evaluate(()=>showTopicById('T0002'));
    assert.equal(await page.$eval('#detailTitle',e=>e.textContent),'Synthetic T0002');
-   await page.evaluate(()=>{window.__migrationQa.active=false;});await page.click('#studyKakaoManualBtn');await status(page,'#studyKakaoManualStatus','ACTIVE');
-   assert.equal(await page.$eval(manual,e=>e.hidden),true);
-   await page.evaluate(()=>{window.__migrationQa.active=true;openSettings();});
+   await page.evaluate(()=>{window.__migrationQa.active=false;openSettings();});
+   await page.click('#studyTelegramOpenBtn');await status(page,'#studyTelegramEntryStatus','ACTIVE');
+   assert.equal(await page.$eval(tg,e=>e.hidden),true);assert.deepEqual(await calls(),[]);
+   await page.evaluate(()=>{window.__migrationQa.active=true;});
    await page.click('#studyTelegramOpenBtn');await status(page,tg,'텔레그램 계정: 미연동');
    await checkOverflow(page,tg+' .pe-notification-panel');
    assert.equal(await page.$$eval(tg+' fieldset input[type="checkbox"]',a=>a.length),8);
@@ -120,11 +108,15 @@ async function checkOverflow(page,selector){const r=await page.$eval(selector,e=
    await page.click('#studyNotificationOpenBtn');try{await status(page,kakao,'카카오 계정: 연결됨');}catch(e){console.error('QA_KAKAO_DIAG',JSON.stringify({errors,info:await page.evaluate(()=>({entry:document.getElementById('studyNotificationEntryStatus')?.textContent,button:document.getElementById('studyNotificationOpenBtn')?.outerHTML,hidden:document.getElementById('studyNotificationPanelHost')?.hidden,body:document.getElementById('studyNotificationPanelHost')?.textContent?.slice(-800),calls:window.__migrationQa.calls.slice(-5),active:window.__migrationQa.active,origin:location.origin,apiMatches:getApiUrl()===normalizeApiUrl(DEFAULT_API_URL)}))}));throw e;}
    assert.equal(await page.$eval(kakao+' input[type="checkbox"]:not(fieldset input)',e=>e.disabled),true);
    assert.equal(await page.$$eval(kakao+' fieldset input[type="checkbox"]',a=>a.length),8);
+   await status(page,kakao,'카카오톡 발송 잠정 중단');
+   assert.equal(await (await button(page,kakao,'테스트 발송')).evaluate(e=>e.disabled),true);
+   await page.$eval(kakao+' details',e=>e.open=true);await click(page,kakao,'이력 조회');await status(page,kakao,'Synthetic historical Kakao');
+   assert((await calls()).every(c=>!['notificationTest','notificationSave'].includes(c.action)&&!c.action.toLowerCase().includes('manual')));
    await checkOverflow(page,kakao+' .pe-notification-panel');
    await page.evaluate(()=>closeSettings());assert.equal(await page.$eval(tg,e=>e.hidden),true);assert.equal(await page.$eval(kakao,e=>e.hidden),true);
    assert.equal(await page.evaluate(()=>getAllLearningStates(db).then(x=>x.length)),0);
    assert.deepEqual(liveWrites,[]);assert.deepEqual(errors,[]);
-   console.log('M11_PWA_CHROMIUM_PASS '+width+' actual PWA, manual preview/confirm/hold/topic change, ACTIVE, Telegram pairing/save/CAS/preview/test/pause/history, Kakao preserved, no live writes');
+   console.log('M11_PWA_CHROMIUM_PASS '+width+' actual PWA, no manual topic UI, ACTIVE, Telegram pairing/save/CAS/preview/test/pause/history, Kakao suspended and history retained, no live writes');
    await ctx.close();
   }
  }finally{if(browser)await browser.close();}

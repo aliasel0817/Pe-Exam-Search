@@ -20,9 +20,7 @@ var PN4Dedicated=(function(){
      reader:StudyNotificationPlanReader.createGasReader(source),
      now:()=>Date.now(),
      releaseApproved:owner=>owner===c.owner&&c.p.getProperty('PE_NOTIFICATION_AUTOMATIC_CHANNEL')!=='TELEGRAM'&&c.p.getProperty('PE_NOTIFICATION_RELEASE_APPROVED')==='YES'&&(!scheduled||c.p.getProperty('PE_NOTIFICATION_SCHEDULER_APPROVED')==='YES'),
-     testApproved:owner=>owner===c.owner&&c.p.getProperty('PE_NOTIFICATION_TEST_APPROVED')==='YES',
-     manualApproved:owner=>!scheduled&&owner===c.owner&&c.p.getProperty('PE_NOTIFICATION_MANUAL_APPROVED')==='YES'&&c.p.getProperty('PE_NOTIFICATION_SCHEDULER_APPROVED')==='NO',
-     hash:v=>Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,v,Utilities.Charset.UTF_8).map(n=>('0'+(n&255).toString(16)).slice(-2)).join(''),
+     testApproved:owner=>owner===c.owner&&c.p.getProperty('PE_NOTIFICATION_AUTOMATIC_CHANNEL')!=='TELEGRAM'&&c.p.getProperty('PE_NOTIFICATION_TEST_APPROVED')==='YES',
      createProvider:StudyNotificationKakaoGas.create,
      verifySignedRequest:request=>verified&&request===marker?verified.ctx:null
     });

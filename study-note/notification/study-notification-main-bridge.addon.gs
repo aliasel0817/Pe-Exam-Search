@@ -5,7 +5,6 @@
 var PN4_ACTIONS_=Object.freeze({notificationsnapshot:'snapshot',notificationsave:'save',
  notificationpreview:'preview',notificationbegin:'begin',notificationfinish:'finish',
  notificationconfirm:'confirm',notificationdisconnect:'disconnect',notificationhistory:'history',notificationtest:'test',
- notificationmanualpreview:'manualpreview',notificationmanualsend:'manualsend',
  telegramsnapshot:'telegramsnapshot',telegramsave:'telegramsave',telegrampreview:'telegrampreview',
  telegramhistory:'telegramhistory',telegrambegin:'telegrambegin',telegramfinish:'telegramfinish',telegramtest:'telegramtest'});
 function PN4_isNotificationPost_(action){
@@ -55,7 +54,7 @@ function PN4_verifiedNotificationPost_(action,verified,envelope){
   if(telegram&&getRelay('OWNER_ID')!==get('OWNER_ID'))throw Error('relay owner mismatch');
   if(telegram&&StudyNotificationRelayGas.secret(p,prefix)===StudyNotificationRelayGas.secret(p))throw Error('separate relay secret required');
   if(action==='telegramsave'&&data.settings?.enabled===true&&p.getProperty('PE_NOTIFICATION_AUTOMATIC_CHANNEL')!=='TELEGRAM')throw Error('Telegram cutover not approved');
-  if(action==='notificationsave'&&data.settings?.enabled===true&&p.getProperty('PE_NOTIFICATION_AUTOMATIC_CHANNEL')==='TELEGRAM')throw Error('Kakao automatic sending disabled during Telegram cutover');
+  if(p.getProperty('PE_NOTIFICATION_AUTOMATIC_CHANNEL')==='TELEGRAM'&&(action==='notificationtest'||(action==='notificationsave'&&data.settings?.enabled===true)))throw Error('Kakao sending suspended during Telegram migration');
   const deviceKey=p.getProperty(securityDeviceKeyPropertyName_(auth.deviceId));
   if(typeof deviceKey!=='string'||!deviceKey)throw Error('session unavailable');
   const binding=StudyNotificationRelayGas.hmac(StudyNotificationRelayGas.secret(p,prefix),
@@ -64,7 +63,7 @@ function PN4_verifiedNotificationPost_(action,verified,envelope){
   const relay=StudyNotificationRelayGas.create(p,false,prefix);
   const request=relay.request(PN4_ACTIONS_[action],binding,data);
   let reply=relay.verifyResponse(request,StudyNotificationRelayGas.safeFetch(getRelay('RELAY_URL'),request));
-  if(action==='notificationsnapshot'&&p.getProperty('PE_NOTIFICATION_AUTOMATIC_CHANNEL')==='TELEGRAM')reply={...reply,releaseReady:false,automaticChannel:'TELEGRAM'};
+  if(action==='notificationsnapshot'&&p.getProperty('PE_NOTIFICATION_AUTOMATIC_CHANNEL')==='TELEGRAM')reply={...reply,releaseReady:false,testReady:false,automaticChannel:'TELEGRAM'};
   if(action==='telegramsnapshot'&&p.getProperty('PE_NOTIFICATION_AUTOMATIC_CHANNEL')!=='TELEGRAM')reply={...reply,releaseReady:false};
   if(Utilities.newBlob(JSON.stringify(reply)).getBytes().length>60000)throw Error('response too large');
   // Namespace the inner result: existing mutation poller's ok/done fields

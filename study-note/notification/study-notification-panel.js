@@ -65,7 +65,8 @@
   function updateControls(){
    if(disposed)return;
    const available=availablePlans(snapshot),hasPlan=available.some(p=>p.id===plan.value),connected=snapshot?.account?.connected===true;
-   const allow=hasPlan&&connected&&snapshot?.releaseReady===true;
+   const kakaoSuspended=!isTelegram&&snapshot?.automaticChannel==='TELEGRAM';
+   const allow=!kakaoSuspended&&hasPlan&&connected&&snapshot?.releaseReady===true;
    if(!allow&&enabled.checked&&!snapshot?.settings?.enabled)enabled.checked=false;
    for(const control of [plan,order,...checks,defaultsButton,allButton,noneButton])control.disabled=busy||!snapshot||stale;
    interval.disabled=true;updateCount();
@@ -80,7 +81,7 @@
    buttons.connect.disabled=busy||!snapshot||stale||connected||(isTelegram&&snapshot.pairingReady!==true)||typeof transport.begin!=='function';
    if(finishPair)finishPair.disabled=busy||!snapshot||stale||connected||!pairingCode||typeof transport.finish!=='function';
    buttons.disconnect.disabled=busy||!snapshot||stale||!connected||typeof transport.disconnect!=='function';
-   buttons.test.disabled=busy||!snapshot||stale||dirty||!hasPlan||!connected||snapshot.testReady!==true||typeof transport.test!=='function';
+   buttons.test.disabled=kakaoSuspended||busy||!snapshot||stale||dirty||!hasPlan||!connected||snapshot.testReady!==true||typeof transport.test!=='function';
   }
   function render(s){
    if(!s||!Number.isSafeInteger(s.settingsVersion)||s.settingsVersion<0)throw Error('설정 응답 확인 실패');
@@ -101,7 +102,7 @@
    progress.value=Number.isSafeInteger(done)&&done>=0?Math.min(done,progress.max):0;
    summary.textContent=Number.isSafeInteger(total)&&Number.isSafeInteger(done)?'오늘 배정 '+total+' · 발송 완료 '+done+' · 미발송 '+Math.max(0,total-done)+' · 확인 필요 '+(Number(stats.unknown)||0)+' · 거절 '+(Number(stats.rejected)||0):'오늘의 발송 현황: 실제 계획 확인 필요';
    if(isTelegram&&s.account?.connected===true){pairingCode=null;pairingText.textContent='등록된 개인 봇 채팅방에만 전송합니다.';}
-   state.textContent=s.automaticChannel==='TELEGRAM'?'텔레그램 자동 발송 모드 · 카카오 자동 발송은 잠겨 있습니다.':isTelegram&&s.releaseReady===true&&s.schedulerReady!==true?'설정 저장 가능 · 스케줄러 승인 또는 전환일 도래 대기'+(s.cutoverDate?' ('+s.cutoverDate+')':''):!list.length?'검증된 학습계획이 없습니다. 클라우드 동기화를 확인하세요.':s.settings&&!list.some(p=>p.id===s.settings.planId)?'저장된 대상 계획을 찾을 수 없습니다. 다른 계획을 명시적으로 선택하고 저장하세요.':s.schedulePolicyReady===false?'새 발송 시간·수량 설정을 저장해야 자동 발송할 수 있습니다.':s.releaseReady===true?'최신 서버 설정을 확인했습니다.':'자동 발송 활성화 조건이 충족되지 않았습니다.';
+   state.textContent=s.automaticChannel==='TELEGRAM'?'카카오톡 발송 잠정 중단 · 자동 및 테스트 발송 잠금 · 기존 계정·설정·이력 유지':isTelegram&&s.releaseReady===true&&s.schedulerReady!==true?'설정 저장 가능 · 스케줄러 승인 또는 전환일 도래 대기'+(s.cutoverDate?' ('+s.cutoverDate+')':''):!list.length?'검증된 학습계획이 없습니다. 클라우드 동기화를 확인하세요.':s.settings&&!list.some(p=>p.id===s.settings.planId)?'저장된 대상 계획을 찾을 수 없습니다. 다른 계획을 명시적으로 선택하고 저장하세요.':s.schedulePolicyReady===false?'새 발송 시간·수량 설정을 저장해야 자동 발송할 수 있습니다.':s.releaseReady===true?'최신 서버 설정을 확인했습니다.':'자동 발송 활성화 조건이 충족되지 않았습니다.';
    updateControls();
   }
   async function perform(work){

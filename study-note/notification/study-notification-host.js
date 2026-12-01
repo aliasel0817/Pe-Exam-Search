@@ -40,7 +40,7 @@
    return target===owner&&deps.releaseApproved(owner)===true&&current(p);
   }
   function testApproved(target){return target===owner&&typeof deps.testApproved==='function'&&deps.testApproved(owner)===true&&current(plan());}
-  const provider=deps.createProvider({assertLocked:()=>activeTx!==null,approved,testApproved,manualApproved:target=>target===owner&&typeof deps.manualApproved==='function'&&deps.manualApproved(target)===true});
+  const provider=deps.createProvider({assertLocked:()=>activeTx!==null,approved,testApproved});
   const testKey=date=>'test|'+encodeURIComponent(owner)+'|'+date;
   function testTopic(p,date){
    if(!current(p))return null;
@@ -124,50 +124,6 @@
    activeTx.commit([{key,value:{state,at:n,topicId}}]);
    return {ok:state==='confirmed',confirmed:state==='confirmed',unknown:state==='unknown',reason:state,topicId};
   }
-  // Separate journal namespace. One manual send per topic/day; ambiguous/partial
-  // sends held for review. No automatic slot or learning-progress mutation.
-  function manualReady(ctx){
-   const a=provider.status(ctx);
-   return typeof deps.manualApproved==='function'&&deps.manualApproved(owner)===true&&typeof deps.hash==='function'&&typeof provider.sendManual==='function'&&a.connected===true&&!a.refreshExpired&&!a.armed&&service.readSettings(store,owner).settings?.enabled!==true;
-  }
-  function manualPrepared(data){
-   must(/^T\d{4}$/.test(data?.topicId||'')&&Array.isArray(data.fields),'manual topic and field selection required');
-   const fields=core.cleanSettings({...core.DEFAULTS,planId:defaultId,fields:data.fields}).fields;
-   const topic=deps.reader.loadTopic(owner,data.topicId);
-   must(topic?.topicId===data.topicId&&deps.reader.isTopicEligible(owner,data.topicId)===true,'manual topic unavailable');
-   const body=core.buildBody(topic,fields),parts=core.splitBody(body,topic);
-   must(parts.length<=20,'manual message too long; select fewer fields, original preserved');
-   return {topicId:topic.topicId,fields,parts:parts.map(x=>x.message),hash:deps.hash(JSON.stringify([topic.topicId,fields,body]))};
-  }
-  function manualKey(topicId,date){return 'manual|'+encodeURIComponent(owner)+'|'+date+'|'+topicId;}
-  function manualPreview(ctx,data){
-   must(manualReady(ctx),'manual send gate not ready');
-   const p=manualPrepared(data),date=core.kst(deps.now()).date;
-   const prev=activeTx.get(manualKey(p.topicId,date));
-   return {...p,canSend:!prev,previousState:prev?.state||null};
-  }
-  function manualSend(ctx,data){
-   must(data?.confirm===true&&manualReady(ctx)&&/^[a-f0-9]{64}$/.test(data.hash||''),'explicit manual confirmation required');
-   const p=manualPrepared(data);
-   must(p.hash===data.hash,'topic changed; preview again');
-   const n=deps.now(),date=core.kst(n).date,key=manualKey(p.topicId,date),prev=activeTx.get(key);
-   if(prev)return {ok:false,reason:'manual-already-attempted',confirmedParts:prev.confirmedParts||0,total:prev.total,unknown:['sending','unknown'].includes(prev.state)};
-   const deadline=n+30000;
-   const allow=()=>manualReady(ctx)&&core.kst(deps.now()).date===date&&deps.now()<deadline&&deps.reader.isTopicEligible(owner,p.topicId)===true;
-   if(!allow())return {ok:false,reason:'not-ready'};
-   let record={topicId:p.topicId,at:n,hash:p.hash,total:p.parts.length,confirmedParts:0,state:'sending'};
-   activeTx.commit([{key,value:record}]);
-   for(const message of p.parts){
-    if(!allow()){record={...record,state:'partial-held'};break;}
-    let state='unknown';
-    try{const r=provider.sendManual(ctx,message,deadline,allow,p.topicId);state=r?.notAttempted===true?'partial-held':core.classifyKakaoOutcome(r?.httpStatus,r?.body);}catch(_){}
-    if(state!=='confirmed'){record={...record,state};break;}
-    record={...record,confirmedParts:record.confirmedParts+1,state:record.confirmedParts+1===record.total?'confirmed':'sending'};
-    activeTx.commit([{key,value:record}]);
-   }
-   activeTx.commit([{key,value:record}]);
-   return {ok:record.state==='confirmed',reason:record.state,confirmedParts:record.confirmedParts,total:record.total,unknown:record.state==='unknown'};
-  }
   function disconnect(ctx){
    // provider disconnect erases local credentials and disarms before any unlink I/O.
    const result=provider.disconnect(ctx),old=service.readSettings(store,owner);
@@ -197,8 +153,6 @@
       return service.history(store,owner,data?.date,data?.offset??0,data?.limit??20);
      }
      case 'test':return test(ctx,data);
-     case 'manualpreview':return manualPreview(ctx,data);
-     case 'manualsend':return manualSend(ctx,data);
      default:throw Error('unknown notification action');
     }
    });
