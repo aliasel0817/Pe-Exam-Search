@@ -6052,6 +6052,7 @@ async function refreshMaster() {
       referencePdfStaleCount: referencePdfResult.staleCount,
     });
     allTopics = topics;
+    window.StudyPlanner?.masterUpdated?.();
     allAttachments = attachments;
     allReferencePdfLinks = referencePdfResult.links;
     allReferencePdfPages = referencePdfPages;
@@ -15965,7 +15966,7 @@ if (typeof M6_DEV_ENABLED !== 'undefined' && M6_DEV_ENABLED) {
 <script src="./tts/natural-tts.js?v=e7338b33"></script>
 <script src="./learning-sync-v2.js?v=20261127-favorite-priority"></script>
 <script src="./study-planner-sync.js?v=20261130-auto-share-v1"></script>
-<script src="./study-planner.js?v=20261130-auto-share-v1"></script>
+<script src="./study-planner.js?v=20261201-quick-add-v1"></script>
 <script src="./personal-note-cloud.js"></script>
 <script src="./personal-note.js"></script>
 <script src="./text-highlight-core.js?v=20261126-1"></script>

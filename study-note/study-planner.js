@@ -6,7 +6,7 @@ let db, loading=null, plans=[], active='', dayKey='', filter='all', group='all',
 // v2 defaults existing installations to 10 instead of keeping the old 20-topic preference.
 const PAGE_SIZE_KEY='peStudyPlanner.pageSize.v2', PAGE_SIZES=[10,20,30,50];
 let page=1, pageSize=Number(localStorage.getItem(PAGE_SIZE_KEY))||10;
-let pendingExtension=null, pendingNewPlan=null, plannerLastResult=null;
+let pendingExtension=null, pendingNewPlan=null, plannerLastResult=null, extensionBusy=false;
 if(!PAGE_SIZES.includes(pageSize))pageSize=10;
 const $=id=>document.getElementById(id);
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -36,20 +36,21 @@ function initUi(){
  t.addEventListener('click',()=>{learningView='plan';learningPage=1;renderLearningDashboard()});
  const pane=document.createElement('section');pane.id='studyPlannerPanel';pane.className='hidden';pane.innerHTML=`
  <div class="planner-toolbar"><select id="plannerSelect" aria-label="학습계획 선택"></select><input id="plannerDate" type="date" aria-label="학습일 선택"><button type="button" id="plannerToday" class="btn">오늘</button><button type="button" id="plannerManage" class="btn" title="새 계획 등록, 작성 양식 다운로드, 회독별 진도 백업 및 복원" aria-controls="plannerManagement" aria-expanded="false">계획 추가 · 진도 관리</button></div>
+ <div class="planner-toolbar planner-quick-add"><button id="plannerQuickAdd" type="button" class="btn primary" disabled aria-describedby="plannerQuickAddHint">신규 토픽 추가</button><span id="plannerQuickAddHint" class="planner-help" role="status" aria-live="polite">MASTER 확인 중</span></div>
  <div id="plannerStats" class="planner-stats"></div>
   <p id="plannerSyncStatus" class="planner-sync-state" role="status" aria-live="polite">학습계획은 아직 이 기기에만 저장됩니다.</p>
  <button type="button" id="plannerFirstSyncAction" class="btn" hidden>기존 기록·충돌 통합 관리</button>
  <details id="plannerManagement" class="planner-manager">
   <summary>학습계획 추가 · 진도 백업/복원 사용 안내</summary>
   <p id="plannerStorageExplanation" class="planner-local-info">신규 계획은 신뢰기기에서 자동 공유되며, 기존 기록의 병합·충돌은 전체 백업 및 최초 통합 승인 후 처리합니다. 오프라인에서 작성한 미전송 기록은 기기에 남으며, JSON 백업은 동기화와 별개의 안전장치입니다.</p>
-  <p class="planner-help">위의 <strong>계획 추가 · 진도 관리</strong> 버튼으로 이 영역을 여닫습니다. ① 신규 토픽 5회 편입 · ② 새 계획 자동 생성 · ③ CSV/JSON 등록 · ④ 진도 JSON 백업 · ⑤ 진도 복원 · ⑥ 최초 전체 백업·기기 간 통합을 각각 구분합니다. 일반 학습정보의 암기/미암기와 회독별 완료/다시보기 기록은 서로 다른 데이터입니다. MASTER 원문은 수정하지 않습니다.</p>
+  <p class="planner-help">위의 <strong>계획 추가 · 진도 관리</strong> 버튼으로 이 영역을 여닫습니다. ① 신규 토픽 남은 회독 편입 · ② 새 계획 자동 생성 · ③ CSV/JSON 등록 · ④ 진도 JSON 백업 · ⑤ 진도 복원 · ⑥ 최초 전체 백업·기기 간 통합을 각각 구분합니다. 일반 학습정보의 암기/미암기와 회독별 완료/다시보기 기록은 서로 다른 데이터입니다. MASTER 원문은 수정하지 않습니다.</p>
 
   <section class="planner-manage-section" aria-labelledby="plannerExtendTitle">
     <h4 id="plannerExtendTitle">① 기존 계획에 신규 토픽 자동 편입</h4>
-    <p>최신 MASTER의 학습대상(Y) 중 계획에 없는 통합ID를 검색합니다. 학습 시작일만 직접 지정하며 5회 배정은 자동 분산됩니다. 기존 일정·학습기록은 보존됩니다. 먼저 상단 MASTER 갱신을 실행하세요.</p>
-    <div class="planner-toolbar"><label for="plannerExtendStart">신규 학습 시작일</label><input id="plannerExtendStart" type="date"><button id="plannerExtendCheck" class="btn" type="button">신규 토픽 확인 · 배정 미리보기</button></div>
+    <p>현재 선택한 계획에 없는 MASTER 학습대상(Y) 토픽만 추가합니다. 오늘 이후 남은 회독마다 1회씩 학습량이 적은 날짜에 자동 배정합니다. 종료된 회독과 예비일, 기존 일정·진도는 그대로 둡니다. 최신 MASTER를 사용하려면 상단 MASTER 갱신을 실행하세요.</p>
+    <div class="planner-toolbar"><label for="plannerExtendStart">편입 기준일 (자동 지정, 변경 가능)</label><input id="plannerExtendStart" type="date"><button id="plannerExtendCheck" class="btn" type="button">신규 토픽 확인 · 배정 미리보기</button></div>
     <p id="plannerExtendPreview" class="planner-help" role="status" aria-live="polite"></p>
-    <div class="planner-manager-actions"><button id="plannerExtendApply" type="button" class="btn primary" disabled>신규 토픽 편입 확정</button><button id="plannerPlanBackup" type="button" class="btn">선택 계획 JSON 백업</button></div>
+    <div class="planner-manager-actions"><button id="plannerExtendApply" type="button" class="btn primary" disabled>신규 토픽 편입 확정</button><button id="plannerExtendCancel" type="button" class="btn">취소</button><button id="plannerPlanBackup" type="button" class="btn">선택 계획 JSON 백업</button></div>
   </section>
   <section class="planner-manage-section" aria-labelledby="plannerCreateTitle">
     <h4 id="plannerCreateTitle">② 새 학습계획 자동 생성</h4>
@@ -108,7 +109,7 @@ function initUi(){
  #studyPlannerPanel{padding:12px 0}#studyPlannerPanel.hidden,#plannerFirstSyncAction[hidden]{display:none!important}.planner-toolbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:10px 0}.planner-toolbar input,.planner-toolbar select{font:inherit;min-height:36px;border:1px solid #dbe2ea;background:#fff;color:#172033;border-radius:8px;padding:6px 8px;max-width:100%}#plannerSelect,#plannerSearch{flex:1;min-width:175px}.planner-stats{background:#f1f5f9;padding:8px 10px;border-radius:8px;line-height:1.5;margin:8px 0;font-size:.8rem;color:#334155}.planner-group{border:1px solid #dbe2ea;border-radius:10px;margin:8px 0;overflow:hidden}.planner-group summary{cursor:pointer;padding:12px;background:#f8fafc;font-weight:600}.planner-topic{display:flex;width:100%;text-align:left;justify-content:space-between;gap:10px;padding:10px 12px;border:0;border-top:1px solid #e2e8f0;background:#fff;cursor:pointer;color:#172033}.planner-topic small{color:#64748b;display:block;margin-top:4px}.planner-local-info,.planner-sync-state{font-size:.8rem;line-height:1.5;color:#64748b;margin:8px 2px}.planner-size-label{color:var(--muted);font-size:.78rem;white-space:nowrap}.planner-pager{margin-top:14px;margin-bottom:12px}.planner-pager .btn{min-width:74px}.planner-pager .pager-range{font-size:.75rem}.planner-manager{margin:8px 0;padding:7px 10px;background:#f8fafc;border-radius:9px}.planner-manager>summary{font-size:.75rem;line-height:1.35;font-weight:600;color:#475569;cursor:pointer}.planner-manager:not([open]){margin-bottom:8px}.planner-manager:not([open])>:not(summary){display:none!important}.planner-manager input{display:block;max-width:100%;margin:12px 0}.planner-topic:hover{background:#eff6ff}
  #plannerGroup{flex:1 1 185px;min-width:135px;max-width:365px}
  .planner-create-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin:10px 0}.planner-create-grid label{font-size:.78rem;font-weight:600;color:#475569}.planner-create-grid input,.planner-create-grid select{display:block;width:100%;margin-top:4px}.planner-create-ids{box-sizing:border-box;width:100%;font:inherit;font-size:.85rem;padding:8px;border:1px solid #dbe2ea;border-radius:8px}.planner-create-ids[hidden],#plannerCreateIdsLabel[hidden]{display:none}
- .planner-control-label{color:var(--muted);font-size:.8rem;white-space:nowrap}
+ .planner-control-label{color:var(--muted);font-size:.8rem;white-space:nowrap}.planner-quick-add{gap:6px;margin:6px 0}.planner-quick-add .btn{white-space:normal;max-width:100%}.planner-quick-add .planner-help{margin:0;min-width:0;overflow-wrap:anywhere}
  .planner-manage-section{margin:12px 0;padding:12px;border:1px solid #dbe2ea;border-radius:9px;background:#fff}
  .planner-manage-section h4{margin:0 0 8px;color:#152238;font-size:.92rem}
  .planner-manage-section p,.planner-help{font-size:.8rem;line-height:1.55;color:#475569;margin:8px 0}
@@ -122,7 +123,7 @@ function initUi(){
  `;document.head.appendChild(style);
  $('plannerToday').onclick=()=>{page=1;group='all';dayKey=today();$('plannerDate').value=dayKey;render()};
  $('plannerDate').onchange=e=>{page=1;group='all';dayKey=e.target.value;render()};
- $('plannerSelect').onchange=e=>{pendingExtension=null;$('plannerExtendApply').disabled=true;$('plannerExtendPreview').textContent='';page=1;group='all';active=e.target.value;localStorage.setItem(PREF,active);const plan=plans.find(p=>p.id===active);dayKey=plan.days.find(d=>d.date===today())?today():plan.days[0].date;render()};
+ $('plannerSelect').onchange=e=>{page=1;group='all';active=e.target.value;localStorage.setItem(PREF,active);const plan=plans.find(p=>p.id===active);plannerResetExtension(plan);dayKey=plan.days.find(d=>d.date===today())?today():plan.days[0].date;render()};
  $('plannerSearch').oninput=e=>{page=1;search=e.target.value.trim().toLowerCase();render()};
  $('plannerGroup').onchange=e=>{page=1;group=e.target.value;render()};
  $('plannerFilter').onchange=e=>{page=1;filter=e.target.value;render()};
@@ -181,9 +182,15 @@ function initUi(){
  $('plannerExtendStart').value=today();
  $('plannerCreateStart').value=today();
  $('plannerCreateEnd').value=plannerAddDays(today(),99);
- const invalidateExtend=()=>{pendingExtension=null;$('plannerExtendApply').disabled=true;$('plannerExtendPreview').textContent='시작일을 지정한 뒤 배정을 미리보기로 확인하세요.'};
+ const invalidateExtend=()=>plannerInvalidateExtension();
  const invalidateNewPlan=()=>{pendingNewPlan=null;$('plannerCreateApply').disabled=true;$('plannerCreatePreview').textContent='생성 전 일정을 미리보기로 확인하세요.'};
  $('plannerExtendStart').onchange=invalidateExtend;
+ $('plannerExtendCancel').onclick=()=>{invalidateExtend();$('plannerManagement').open=false;$('plannerQuickAdd').focus();};
+ $('plannerQuickAdd').onclick=()=>{
+   const p=plans.find(x=>x.id===active);if(!p||extensionBusy)return;
+   plannerResetExtension(p);$('plannerManagement').open=true;
+   $('plannerExtendCheck').click();$('plannerExtendTitle').scrollIntoView({block:'nearest',behavior:'smooth'});
+ };
  ['plannerCreateName','plannerCreateStart','plannerCreateEnd','plannerCreateRounds','plannerCreateScope','plannerCreateIds'].forEach(id=>{
    $(id).addEventListener('input',invalidateNewPlan);
    $(id).addEventListener('change',invalidateNewPlan);
@@ -200,36 +207,45 @@ function initUi(){
    $('plannerNotice').textContent='계획 JSON 백업 완료. 진도는 별도 「진도 기록 백업」으로 저장하세요.';
  };
  $('plannerExtendCheck').onclick=()=>{
+   if(extensionBusy)return;
    try{
      const p=plans.find(x=>x.id===active);
      if(!p)throw Error('먼저 기존 학습계획을 선택하세요.');
      const topics=plannerMasterTopics();
      if(!topics.length)throw Error('MASTER가 비어 있습니다. 상단 MASTER 갱신을 먼저 실행하세요.');
      const pending=plannerMissingTopics(p,topics),start=$('plannerExtendStart').value;
-     if(!validIsoDate(start))throw Error('학습 시작 날짜를 정확히 선택하세요.');
      if(!pending.length){invalidateExtend();$('plannerExtendPreview').textContent='MASTER 학습대상(Y) 중 미편입 토픽이 없습니다.';return}
+     const eligible=plannerExtensionDays(p,start);
+     const rounds=[...new Set(eligible.map(d=>d.round))].sort((a,b)=>a-b);
      const result=plannerExtendPlan(p,pending,start,topics);
-     pendingExtension={plan:result,previous:JSON.stringify(p),id:p.id,missingIds:pending.map(t=>t.topicId),masterSignature:plannerMasterSignature(topics)};
-     $('plannerExtendPreview').textContent='신규 학습대상 '+pending.length+'개 · 5회 자동 배정 '+(pending.length*5)+'건 · 시작 '+start+' · 토픽 예: '+pending.slice(0,4).map(t=>t.topicId+' '+t.topicName).join(', ');
+     const added=result.entries-p.days.reduce((n,d)=>n+d.ids.length,0);
+     const first=result.days.find((d,i)=>d.ids.length>p.days[i].ids.length)?.date;
+     pendingExtension={plan:result,previous:JSON.stringify(p),id:p.id,start,first,rounds,added,missingIds:pending.map(t=>t.topicId),masterSignature:plannerMasterSignature(topics)};
+     $('plannerExtendPreview').textContent='신규 '+pending.length+'개 · 남은 '+rounds.length+'회독 ('+rounds.map(r=>r+'회독').join(', ')+') · 추가 '+added+'건 · 첫 배정 '+first+' · 예: '+pending.slice(0,4).map(t=>t.topicId+' '+t.topicName).join(', ')+' · 기존 일정·진도 유지';
      $('plannerExtendApply').disabled=false;
    }catch(error){invalidateExtend();$('plannerExtendPreview').textContent='미리보기 실패: '+error.message}
  };
  $('plannerExtendApply').onclick=async()=>{
-   const pending=pendingExtension;if(!pending)return;
+   const pending=pendingExtension;if(!pending||extensionBusy)return;
+   extensionBusy=true;$('plannerExtendApply').disabled=true;$('plannerExtendCheck').disabled=true;$('plannerQuickAdd').disabled=true;
+   let saved=false;
    try{
-     const p=plans.find(x=>x.id===pending.id);
-     if(!p||JSON.stringify(p)!==pending.previous)throw Error('계획이 변경되어 미리보기를 다시 해야 합니다.');
+     const p=plans.find(x=>x.id===active);
+     if(!p||p.id!==pending.id||JSON.stringify(p)!==pending.previous)throw Error('계획이 변경되어 미리보기를 다시 해야 합니다.');
+     if($('plannerExtendStart').value!==pending.start||pending.start<today())throw Error('편입 기준일이 변경되었습니다. 다시 확인하세요.');
      const master=plannerMasterTopics();
      if(plannerMasterSignature(master)!==pending.masterSignature)throw Error('MASTER가 갱신되었습니다. 다시 확인하세요.');
      const missing=plannerMissingTopics(p,master).map(t=>t.topicId);
      if(missing.join('|')!==pending.missingIds.join('|'))throw Error('신규 토픽 목록이 변경되었습니다.');
-     if(!window.confirm('신규 토픽 '+missing.length+'개를 기존 계획에 각각 5회 자동 편입할까요? 기존 기록과 배정은 그대로 유지됩니다.'))return;
      await plannerReplaceIfUnchanged(p.id,pending.previous,pending.plan);
+     saved=true;
      plans[plans.findIndex(x=>x.id===p.id)]=pending.plan;
-     dayKey=$('plannerExtendStart').value;
-     invalidateExtend();await render();
-     $('plannerNotice').textContent='신규 학습대상 '+missing.length+'개를 5회씩 편입했습니다. 원래 계획·진도·MASTER 원문은 보존했습니다.';
-   }catch(error){invalidateExtend();$('plannerNotice').textContent='편입 실패: '+error.message}
+     if(active===p.id){dayKey=pending.first;page=1;group='all';}
+     invalidateExtend();
+     $('plannerNotice').textContent='신규 '+missing.length+'개 · '+pending.rounds.length+'회독 · '+pending.added+'건 편입 저장 완료. 클라우드 반영 여부는 동기화 상태에서 확인하세요.';
+     await render();
+   }catch(error){invalidateExtend();$('plannerNotice').textContent=(saved?'편입은 저장되었습니다. 화면 갱신 확인 필요: ':'편입 실패: ')+error.message}
+   finally{extensionBusy=false;$('plannerExtendCheck').disabled=false;plannerUpdateExtensionUi(plans.find(x=>x.id===active));}
  };
  $('plannerCreatePreviewBtn').onclick=()=>{
    try{
@@ -412,7 +428,7 @@ function plannerMasterTopics(){
 }
 function plannerMasterSignature(topics){
  // A refresh can change studyTarget and grouping even if total topic count is unchanged.
- return topics.map(t=>[t.topicId,t.studyTarget,t.categoryCode,t.domain].join(':')).sort().join('|');
+ return JSON.stringify(topics.map(t=>JSON.stringify([t.topicId,t.studyTarget,t.categoryCode,t.domain,t.topicName,t.categoryName,t.domainName])).sort());
 }
 function plannerMissingTopics(plan,topics){
  const planned=new Set(plan.days.flatMap(d=>d.ids));
@@ -442,35 +458,62 @@ function plannerGroupMatcher(plan,topics){
   return code||('NEW-'+String(topic.domain||'ETC').replace(/[^A-Za-z0-9_-]/g,'').slice(0,16));
  };
 }
+function plannerInvalidateExtension(){
+ pendingExtension=null;
+ const apply=$('plannerExtendApply'),preview=$('plannerExtendPreview');
+ if(apply)apply.disabled=true;
+ if(preview)preview.textContent='신규 토픽 확인 후 편입을 확정하세요.';
+}
+function plannerResetExtension(plan){
+ plannerInvalidateExtension();
+ const input=$('plannerExtendStart');if(!input)return;
+ input.min=today();
+ const first=plan?.days?.filter(d=>d.date>=today()&&Number.isInteger(d.round)&&d.round>=1).map(d=>d.date).sort()[0];
+ input.value=first||today();
+}
+function plannerUpdateExtensionUi(plan){
+ const button=$('plannerQuickAdd'),hint=$('plannerQuickAddHint');if(!button||!hint)return;
+ const master=plannerMasterTopics(),missing=plan&&master.length?plannerMissingTopics(plan,master):[];
+ if(pendingExtension&&(pendingExtension.id!==plan?.id||pendingExtension.previous!==JSON.stringify(plan)||pendingExtension.start<today()||pendingExtension.masterSignature!==plannerMasterSignature(master))){
+  plannerInvalidateExtension();
+  $('plannerExtendPreview').textContent='계획 또는 MASTER가 변경되었습니다. 다시 확인하세요.';
+ }
+ button.textContent=missing.length?'신규 토픽 추가 (+'+missing.length+')':'신규 토픽 추가';
+ button.disabled=extensionBusy||!plan||!master.length||!missing.length;
+ hint.textContent=!plan?'학습계획을 선택하세요.':!master.length?'MASTER 갱신 후 확인하세요.':missing.length?'현재 MASTER 기준 미편입 '+missing.length+'개':'현재 MASTER 기준 미편입 없음';
+ const input=$('plannerExtendStart');
+ if(input&&!pendingExtension&&input.value<today())plannerResetExtension(plan);
+}
+function plannerExtensionDays(plan,start){
+ if(!validIsoDate(start)||start<today())throw Error('편입 기준일은 오늘 이후로 선택하세요.');
+ const max=Number(plan.rounds||Math.max(0,...plan.days.map(d=>Number(d.round)||0)));
+ if(!Number.isInteger(max)||max<1||max>30)throw Error('회독 수가 올바르지 않습니다.');
+ const allowed=plan.days.filter(d=>d.date>=start&&Number.isInteger(d.round)&&d.round>=1&&d.round<=max);
+ if(!allowed.length)throw Error('남은 회독 학습일이 없습니다. 별도 보충학습 계획을 생성하세요.');
+ return allowed;
+}
 function plannerExtendPlan(plan,topics,start,master){
- if(!validIsoDate(start))throw Error('학습 시작일이 올바르지 않습니다.');
- const workdays=plan.days.map((d,i)=>({...d,ids:d.ids.slice(),groups:d.groups.slice(),index:i}));
- const allowed=workdays.filter(d=>d.date>=start&&Number.isInteger(d.round)&&d.round>=1);
- if(allowed.length<5)throw Error('선택일 이후 회독 학습일이 5일 미만입니다. 더 이른 시작일을 선택해 주세요.');
+ const workdays=plan.days.map(d=>({...d,ids:d.ids.slice(),groups:d.groups.slice()}));
+ const allowed=plannerExtensionDays({...plan,days:workdays},start);
+ const byRound=new Map();
+ for(const day of allowed){
+  if(!byRound.has(day.round))byRound.set(day.round,[]);
+  byRound.get(day.round).push(day);
+ }
  const outGroups={...(plan.groups||{})},groupFor=plannerGroupMatcher(plan,master);
  const existing=new Set(plan.days.flatMap(d=>d.ids)),unique=new Set();
  const ordered=topics.slice().sort((a,b)=>a.topicId.localeCompare(b.topicId));
  for(const topic of ordered){
-  if(!/^T\d{4}$/.test(topic.topicId)||existing.has(topic.topicId)||unique.has(topic.topicId))throw Error('편입 토픽 ID가 중복되거나 잘못되었습니다.');
+  if(!/^T\d{4}$/.test(topic.topicId)||existing.has(topic.topicId)||unique.has(topic.topicId)||String(topic.studyTarget||'').toUpperCase()!=='Y')throw Error('편입 토픽이 중복되거나 학습대상이 아닙니다.');
   unique.add(topic.topicId);
   const code=groupFor(topic);
-  if(!outGroups[code])outGroups[code]='신규 · '+(topic.domainName||topic.domain||'기타');
-  let previous=-1;
-  for(let pass=0;pass<5;pass++){
-   const ideal=pass*(allowed.length-1)/4;
-   const from=previous+1,to=allowed.length-(5-pass);
-   let best=-1,bestScore=Infinity;
-   for(let i=from;i<=to;i++){
-    const d=allowed[i],score=Math.abs(i-ideal)*4+d.ids.length*.11;
-    if(score<bestScore){bestScore=score;best=i}
-   }
-   if(best<0)throw Error('회독 날짜 배정이 불가능합니다.');
-   allowed[best].ids.push(topic.topicId);
-   allowed[best].groups.push(code);
-   previous=best;
+  if(!Object.prototype.hasOwnProperty.call(outGroups,code))outGroups[code]='신규 · '+(topic.domainName||topic.domain||'기타');
+  for(const days of byRound.values()){
+   const best=days.reduce((a,b)=>b.ids.length<a.ids.length||(b.ids.length===a.ids.length&&b.date<a.date)?b:a);
+   best.ids.push(topic.topicId);best.groups.push(code);
   }
  }
- return normalise({...plan,groups:outGroups,days:workdays.map(({index,...d})=>d)});
+ return normalise({...plan,groups:outGroups,days:workdays});
 }
 function plannerCreateAutoPlan(options,master){
  const {name,start,end,rounds,scope,selected}=options;
@@ -578,7 +621,7 @@ async function render(refreshPlans=false){
  await plannerSyncStatus();
  document.querySelectorAll('[data-learning-view]').forEach(b=>b.classList.toggle('active',b.dataset.learningView==='plan'));
  $('plannerSelect').innerHTML=plans.map(p=>'<option value="'+esc(p.id)+'">'+esc(p.name)+'</option>').join('');$('plannerSelect').value=active;$('plannerDate').value=dayKey;
- const p=plans.find(p=>p.id===active);if(!p){$('plannerGroups').textContent='등록된 학습계획이 없습니다. CSV 또는 JSON 계획 파일을 등록하세요.';$('plannerStats').textContent='';$('plannerGroup').innerHTML='<option value="all">전체 그룹</option>';$('plannerPager').classList.add('hidden');return}
+ const p=plans.find(p=>p.id===active);plannerUpdateExtensionUi(p);if(!p){$('plannerGroups').textContent='등록된 학습계획이 없습니다. CSV 또는 JSON 계획 파일을 등록하세요.';$('plannerStats').textContent='';$('plannerGroup').innerHTML='<option value="all">전체 그룹</option>';$('plannerPager').classList.add('hidden');return}
  const d=p.days.find(d=>d.date===dayKey);const states=await all(PROGRESS),map=new Map(states.map(s=>[s.key,s]));
  if(!d){group='all';$('plannerGroup').innerHTML='<option value="all">전체 그룹 (0개)</option>';$('plannerGroups').textContent='이 날짜에는 계획된 토픽이 없습니다.';$('plannerStats').textContent=p.name+' · '+plannerDayText(p)+' · '+dayKey;$('plannerPager').classList.add('hidden');return}
  const dayGroupCounts=new Map();
@@ -765,6 +808,6 @@ function loadSyntheticSyncAddon(){
  script.onerror=()=>console.warn('Planner sync addon unavailable; existing local study planner remains usable.');
  document.head.appendChild(script);
 }
-window.StudyPlanner={render:()=>render(true),record,captureContext,sync:plannerSync,syncStatus:plannerSyncStatus,connectServer:connectProductionPlannerTransport};
+window.StudyPlanner={render:()=>render(true),masterUpdated:()=>{if(loaded)plannerUpdateExtensionUi(plans.find(p=>p.id===active));},record,captureContext,sync:plannerSync,syncStatus:plannerSyncStatus,connectServer:connectProductionPlannerTransport};
 window.addEventListener('DOMContentLoaded',()=>{initUi();load().catch(console.error);loadSyntheticSyncAddon();});
 })();
