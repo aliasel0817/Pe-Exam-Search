@@ -1,0 +1,13 @@
+# Telegram late-slot fix — candidate, NO DEPLOY
+
+Incident: 2026-12-01 KST. The 15:44:45 timer finished at 15:45:01 with processed, reserved=1, attempted=0, confirmedParts=0. The live journal contained a pending T0710 reservation and a sending→pending transition. The legacy strict wall-clock slot cutoff was 15:45:00. The observed sequence is reproduced in a deterministic test; the exact failed guard was not individually logged by v1.
+
+Scope: Telegram-only opt-in to finish a claimed slot within the existing finite runtime ticket, while retaining the absolute 18:00 KST end, verified current plan, eligible topic, private binding, release and quota gates, durable reservations, existing 5-minute nextEligibleAt and max 2 new topics / claim. No extra runtime allocation. Default legacy Kakao behavior remains strict. No automatic replay of ambiguous/rejected outcomes. New deferredReason indicates runtime-deadline, outside-window, plan-changed, not-ready or transport-not-attempted if processed with a deferred send. Final transport checks time and approval again after slow source guard.
+
+The synthetic test reproduces the original reserved=1 / attempted=0 / pending=1, then verifies late-slot success, resume of the existing pending reservation without duplicates, late verification, hard cutoff, runtime deadline, gate/plan revocation, and final slow guard. 5-minute minimum spacing and runtime budget remain unchanged; timer jitter may still result in rate-held, and full-day capacity is not guaranteed. No change to live source or journal.
+
+Release only after explicit approval:
+1. Set PE_TELEGRAM_SCHEDULER_APPROVED=NO in Telegram GAS, verify no in-flight run. Keep Kakao stopped. Do not touch MASTER or journal.
+2. Recheck main/PR and deployed Telegram v1 + HEAD. Backup both read-only. Build candidate from reviewed commit with build-telegram-gas.cjs. Compare manifest; only Telegram Code changes. Do not upload main or Kakao GAS, and do not modify token, binding, properties, trigger or histories. HEAD trigger can execute immediately after an upload, so gate must remain NO.
+3. Approved merge and deploy existing Telegram webapp ID at a new version; verify actual immutable version and HEAD hashes, same URL and unsigned GET rejection. Verify Pages Actions if main merge triggers it. Existing v1 remains rollback artifact. No PWA/UI change.
+4. Verify settings, current date, time and selected plan before scheduler approval. Resume the existing single trigger; check one real automatic delivery and journal confirmed, no duplicate. If after 18:00, do not change system time or bypass cutoff; validate next eligible day. Restore 3-round plan and NOT_BEFORE_DATE=2026-12-02 before tomorrow's operation. Do not manually edit pending/unknown rows.

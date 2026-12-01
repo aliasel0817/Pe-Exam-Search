@@ -104,10 +104,13 @@
    return {httpStatus:status,body:body?.ok===false&&body.error_code===status?{ok:false,error_code:status}:null};
   }
   function eligibleAfterDebit(target,deadline,guard){
-   const at=clock();return target===config.ownerId&&deps.approved(target)===true&&at<deadline&&core.slotAt(at,core.DEFAULTS.intervalMinutes).inWindow&&guard()===true;
+   const readyNow=()=>{if(target!==config.ownerId||deps.approved(target)!==true)return false;const at=clock();return at<deadline&&core.slotAt(at,core.DEFAULTS.intervalMinutes).inWindow;};
+   // The source/eligibility guard may perform slow Sheets reads. Recheck the
+   // hard time boundary and release flags AFTER it, immediately before I/O.
+   return readyNow()&&guard()===true&&readyNow();
   }
   return Object.freeze({ready,sendSelf});
  }
- const profile=Object.freeze({maxMessageLength:MAX,prepareTopic,classifyOutcome});
+ const profile=Object.freeze({maxMessageLength:MAX,prepareTopic,classifyOutcome,completeClaimWithinRuntime:true});
  return Object.freeze({MAX,LINK,profile,prepareTopic,classifyOutcome,tokenBotId,verifiedBot,pairingCandidate,validateBinding,makePayload,createTransport});
 });
