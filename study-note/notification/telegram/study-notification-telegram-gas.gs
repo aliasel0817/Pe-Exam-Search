@@ -22,21 +22,22 @@ var StudyNotificationTelegramGas=(function(){
   const b=read(p,BINDING);
   return StudyNotificationTelegram.validateBinding(b,t)&&b.tokenHash===sha(t)?b:null;
  }
- function beginPairing(p){
+ function beginPairing(p,session=null){
   must(flagsOff(p)&&!p.getProperty(BINDING),'disable sends and use an unbound bot');
   const t=token(p),reply=request(t,'getMe',{});
   must(reply.httpStatus===200,'telegram bot verification failed');
   const botId=StudyNotificationTelegram.verifiedBot(t,reply.body);
   const code=Utilities.getUuid().replace(/-/g,'').toLowerCase();
   must(/^[a-f0-9]{32}$/.test(code),'challenge creation failed');
-  write(p,PAIR,{code,createdAt:Date.now(),botId,tokenHash:sha(t)});
+  must(session===null||/^[a-f0-9]{64}$/.test(session),"invalid pairing session");
+  write(p,PAIR,{code,createdAt:Date.now(),botId,tokenHash:sha(t),sessionHash:session===null?null:sha(session)});
   p.setProperty(CODE,code);must(p.getProperty(CODE)===code,'challenge display unavailable');
-  return {ok:true,challengeCreated:true,expiresInSeconds:600};
+  return {ok:true,challengeCreated:true,expiresInSeconds:600,...(session===null?{}:{code})};
  }
- function finishPairing(p){
+ function finishPairing(p,session=null){
   must(flagsOff(p)&&!p.getProperty(BINDING),'disable sends and use an unbound bot');
   const t=token(p),pair=read(p,PAIR);
-  must(pair&&pair.botId===StudyNotificationTelegram.tokenBotId(t)&&pair.tokenHash===sha(t)&&Date.now()>=pair.createdAt&&Date.now()<=pair.createdAt+600000,'pairing challenge expired or changed');
+  must((session===null||/^[a-f0-9]{64}$/.test(session))&&pair&&(pair.sessionHash??null)===(session===null?null:sha(session))&&pair.botId===StudyNotificationTelegram.tokenBotId(t)&&pair.tokenHash===sha(t)&&Date.now()>=pair.createdAt&&Date.now()<=pair.createdAt+600000,'pairing challenge expired or changed');
   const r=request(t,'getUpdates',{limit:100,timeout:0,allowed_updates:['message']});
   must(r.httpStatus===200,'telegram updates unavailable');
   const dest=StudyNotificationTelegram.pairingCandidate(r.body,pair,Date.now());

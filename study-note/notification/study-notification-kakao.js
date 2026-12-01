@@ -187,6 +187,24 @@
    if([401,403,429].includes(reply?.httpStatus)){v.armed=false;write(v);}
    return {httpStatus:reply?.httpStatus||0,body:reply?.body&&typeof reply.body==='object'?{result_code:reply.body.result_code,code:reply.body.code}:null};
   }
+  // Explicit manual self-send, independent of automatic armed state and window.
+  function sendManual(ctx,message,deadline,guard,topicId){
+   auth(ctx);must(text(message,200)&&Number.isSafeInteger(deadline)&&typeof guard==='function'&&/^T\d{4}$/.test(topicId||''),'invalid manual topic');
+   const skip={notAttempted:true},allow=()=>typeof deps.manualApproved==='function'&&deps.manualApproved(owner)===true&&guard()===true;
+   if(!allow()||clock()>=deadline)return skip;
+   const v=read();
+   if(!v.token||!v.boundId||v.token.refreshUntil<=clock()||!remaining(budget(v,clock())))return skip;
+   const t=refresh(v);if(!t||!allow())return skip;
+   const wait=1000-(clock()-budget(v,clock()).lastAt);
+   if(wait>0){if(clock()+wait>=deadline)return skip;deps.sleep(wait);}
+   if(clock()>=deadline||!allow())return skip;
+   const url=config.linkUrl+'?topicId='+encodeURIComponent(topicId);
+   const template={object_type:'text',text:message,link:{web_url:url,mobile_web_url:url},button_title:'토픽 상세 확인'};
+   const reply=call(v,SEND,'POST',{template_object:JSON.stringify(template)},t.accessToken,deadline,allow);
+   if(reply?.notAttempted===true)return skip;
+   if([401,403,429].includes(reply?.httpStatus)){v.armed=false;write(v);}
+   return {httpStatus:reply?.httpStatus||0,body:reply?.body&&typeof reply.body==='object'?{result_code:reply.body.result_code,code:reply.body.code}:null};
+  }
   function disconnect(ctx){
    auth(ctx);const v=read(),t=v.token,id=v.boundId;
    // Local disable and credential destruction first; do not revive on failure.
@@ -195,7 +213,7 @@
    const r=call(v,UNLINK,'POST',{},t.accessToken);
    return {connected:false,providerRevoked:!!(success(r)&&account(r.body.id)===id)};
   }
-  return Object.freeze({begin,finish,confirm,status,arm,ready,sendSelf,sendTest,disconnect});
+  return Object.freeze({begin,finish,confirm,status,arm,ready,sendSelf,sendTest,sendManual,disconnect});
  }
  return Object.freeze({create});
 });

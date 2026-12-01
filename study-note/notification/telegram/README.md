@@ -1,3 +1,5 @@
+> Historical M06-M10 candidate instructions. For the integrated M11-M15 candidate, use [M11-M15 release review](M11-M15-RELEASE-REVIEW.md) instead. No deployment is authorized.
+
 # Telegram notification migration — M06–M10 candidate (NO DEPLOY)
 
 ## Scope / preservation

@@ -6,13 +6,13 @@ var StudyNotificationRelayGas=(function(){
  const must=(v,m)=>{if(!v)throw Error(m);};
  const hex=bytes=>bytes.map(n=>('0'+(n&255).toString(16)).slice(-2)).join('');
  function props(){return PropertiesService.getScriptProperties();}
- function requireProp(p,k){const s=p.getProperty('PE_NOTIFICATION_'+k);must(typeof s==='string'&&s.length>0,'notification configuration missing');return s;}
+ function requireProp(p,k,prefix='PE_NOTIFICATION_'){must(['PE_NOTIFICATION_','PE_TELEGRAM_'].includes(prefix),'invalid relay namespace');const s=p.getProperty(prefix+k);must(typeof s==='string'&&s.length>0,'notification configuration missing');return s;}
  function hmac(secret,text){return hex(Utilities.computeHmacSha256Signature(text,secret,Utilities.Charset.UTF_8));}
- function secret(p){const s=requireProp(p,'RELAY_SECRET');must(/^[a-f0-9]{64}$/i.test(s),'invalid relay secret');return s;}
- function durableConsume(nonce,at){
+ function secret(p,prefix='PE_NOTIFICATION_'){const s=requireProp(p,'RELAY_SECRET',prefix);must(/^[a-f0-9]{64}$/i.test(s),'invalid relay secret');return s;}
+ function durableConsume(nonce,at,prefix='PE_NOTIFICATION_'){
   const lock=LockService.getScriptLock();if(!lock.tryLock(1000))return false;
   try{
-   const p=props(),key='PE_NOTIFICATION_RELAY_NONCES',now=Date.now(),raw=p.getProperty(key),prev=raw?JSON.parse(raw):[];
+   const p=props(),key=prefix+'RELAY_NONCES',now=Date.now(),raw=p.getProperty(key),prev=raw?JSON.parse(raw):[];
    must(Array.isArray(prev)&&prev.length<=100&&prev.every(r=>Array.isArray(r)&&/^[a-f0-9]{64}$/.test(r[0])&&Number.isSafeInteger(r[1])),'invalid relay nonce ledger');
    // Keep until the request's latest acceptable timestamp, including future skew.
    const rows=prev.filter(r=>r[1]>=now);
@@ -22,11 +22,11 @@ var StudyNotificationRelayGas=(function(){
    p.setProperty(key,value);return p.getProperty(key)===value;
   }finally{lock.releaseLock();}
  }
- function create(p,receiver){
-  const s=secret(p),owner=requireProp(p,'OWNER_ID');
+ function create(p,receiver,prefix='PE_NOTIFICATION_'){
+  const s=secret(p,prefix),owner=requireProp(p,'OWNER_ID',prefix);
   return StudyNotificationRelay.create({owner,now:()=>Date.now(),
     nonce:()=>hmac(s,'nonce:'+Utilities.getUuid()+':'+Date.now()),
-    mac:v=>hmac(s,v),consume:receiver?durableConsume:()=>false});
+    mac:v=>hmac(s,v),consume:receiver?(n,a)=>durableConsume(n,a,prefix):()=>false});
  }
  function safeFetch(url,envelope){
   must(/^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec$/.test(url),'relay endpoint invalid');

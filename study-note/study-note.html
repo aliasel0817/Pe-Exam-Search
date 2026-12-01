@@ -2392,6 +2392,11 @@ button { -webkit-tap-highlight-color: transparent; }
             <button id="questionSearchBtn" class="btn question-search-trigger" type="button" aria-label="현재 토픽으로 문제 검색">⌕ <span class="question-search-trigger-label">문제 검색</span></button>
           </header>
           <div id="ttsStatus" class="tts-live-status" role="status" aria-live="polite">AI MP3 음성 대기 중</div>
+          <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:4px 0 8px;min-width:0">
+            <button id="studyKakaoManualBtn" class="btn" type="button" aria-expanded="false" aria-controls="studyKakaoManualHost">카카오톡으로 토픽 보내기</button>
+            <span id="studyKakaoManualStatus" class="help-text" role="status" aria-live="polite"></span>
+          </div>
+          <div id="studyKakaoManualHost" hidden></div>
 
           <section id="ttsSettingsPanel" class="tts-settings-panel hidden" role="dialog" aria-modal="false" aria-label="AI 음성 옵션" tabindex="-1">
             <div class="tts-panel-title"><strong>AI 음성 옵션</strong><button id="ttsSettingsCloseBtn" type="button" class="btn tts-settings-close" aria-label="음성 옵션 닫기">✕ 닫기</button></div>
@@ -2564,11 +2569,14 @@ button { -webkit-tap-highlight-color: transparent; }
       <p class="help-text">v4.4.0부터 일반 쓰기 작업은 Google 계정 + 신뢰기기 세션으로 보호합니다. 6자리 관리 PIN은 최초 등록/긴급 복구에만 사용하며 브라우저에 새로 저장하지 않습니다.</p>
 
       <section id="studyNotificationSettingsEntry" class="security-section" aria-labelledby="studyNotificationEntryTitle">
-        <h3 id="studyNotificationEntryTitle">카카오톡 학습 알림</h3>
-        <p class="help-text">선택한 학습계획의 오늘 토픽을 08:00~18:00, 5분마다 최대 2개씩 나와의 채팅으로 전송합니다. 발송 항목 8개를 선택할 수 있습니다. 클라우드 연동 및 사용자 승인이 필요합니다.</p>
-        <button id="studyNotificationOpenBtn" class="btn" type="button" aria-expanded="false">학습 알림 설정 열기</button>
+        <h3 id="studyNotificationEntryTitle">학습 알림 · 카카오톡 / 텔레그램</h3>
+        <p class="help-text">텔레그램: 당일 학습계획 자동 발송 (08:00~18:00, 5분마다 신규 토픽 최대 2개). 카카오톡: 기존 계정·발송 이력 유지 및 개별 토픽 수동 전송. 채널별 서버 승인과 신뢰기기 인증이 필요합니다.</p>
+        <button id="studyNotificationOpenBtn" class="btn" type="button" aria-expanded="false">카카오톡 설정 열기</button>
         <p id="studyNotificationEntryStatus" class="help-text" role="status" aria-live="polite"></p>
         <div id="studyNotificationPanelHost" hidden></div>
+        <button id="studyTelegramOpenBtn" class="btn" type="button" aria-expanded="false" aria-controls="studyTelegramPanelHost">텔레그램 자동 발송 설정 열기</button>
+        <p id="studyTelegramEntryStatus" class="help-text" role="status" aria-live="polite"></p>
+        <div id="studyTelegramPanelHost" hidden></div>
       </section>
       <div class="settings-status">
         <div><span>로컬 토픽</span><strong id="settingsTopicCount">0</strong></div>
@@ -7156,6 +7164,7 @@ function showTopicById(topicId, { scrollList = true } = {}) {
   const desiredPage = Math.floor(topicIndex / topicPageSize) + 1;
   if (desiredPage !== topicPage) topicPage = desiredPage;
 
+  if(currentTopicId!==topic.topicId)window.PEStudyNotificationEntry?.closeManual();
   currentTopicId = topic.topicId;
   localStorage.setItem(LAST_TOPIC_KEY, topic.topicId);
   els.emptyState.classList.add('hidden');
@@ -7204,6 +7213,7 @@ function showTopicById(topicId, { scrollList = true } = {}) {
 }
 
 function clearDetailForNoResults() {
+  window.PEStudyNotificationEntry?.closeManual();
   currentTopicId = null;
   els.emptyState.classList.remove('hidden');
   els.topicDetail.classList.add('hidden');
@@ -16039,7 +16049,7 @@ if (typeof M4_REFERENCE_DEV_ENABLED !== 'undefined' && M4_REFERENCE_DEV_ENABLED)
   const container=document.getElementById('studyNotificationPanelHost');
   const status=document.getElementById('studyNotificationEntryStatus');
   if(!button||!container||!status)return;
-  let view=null,serial=0,loading=false,assets=null;
+  let view=null,serial=0,loading=false,assets=null,integratedAssets=null;
   function loadScript(path,globalName){
     if(window[globalName])return Promise.resolve();
     return new Promise((resolve,reject)=>{
@@ -16051,15 +16061,21 @@ if (typeof M4_REFERENCE_DEV_ENABLED !== 'undefined' && M4_REFERENCE_DEV_ENABLED)
   }
   function loadAssets(){
     if(!assets)assets=loadScript('./notification/study-notification-core.js?v=stage8b-selected-plan-20261130','StudyNotificationCore')
-      .then(()=>loadScript('./notification/study-notification-panel.js?v=stage8b-selected-plan-20261130','StudyNotificationPanel'))
-      .then(()=>loadScript('./notification/study-notification-client.js?v=stage8b-selected-plan-20261130','StudyNotificationClient'))
+      .then(()=>loadScript('./notification/study-notification-panel.js?v=telegram-m11-20261201','StudyNotificationPanel'))
+      .then(()=>loadScript('./notification/study-notification-client.js?v=telegram-m11-20261201','StudyNotificationClient'))
       .catch(error=>{assets=null;throw error;});
     return assets;
   }
+  function loadIntegrated(){
+    if(!integratedAssets)integratedAssets=loadAssets().then(()=>loadScript('./notification/telegram/study-notification-integrated-ui.js?v=m11-20261201','StudyNotificationIntegratedUI')).catch(e=>{integratedAssets=null;throw e;});
+    return integratedAssets;
+  }
+  const allowed=()=>location.origin==='https://aliasel0817.github.io'&&location.pathname==='/Pe-Exam-Search/study-note/study-note.html'&&getApiUrl()===normalizeApiUrl(DEFAULT_API_URL)&&navigator.onLine;
+  const host=()=>({location:()=>window.location,getApiUrl:()=>getApiUrl(),defaultApiUrl:normalizeApiUrl(DEFAULT_API_URL),ensureActive:()=>ensureActiveSecuritySession({openModal:true}),sendSecureMutation});
   function close(){
     serial++;
     if(view){view.unmount();view=null;}
-    container.hidden=true;button.setAttribute('aria-expanded','false');button.textContent='학습 알림 설정 열기';status.textContent='';
+    container.hidden=true;button.setAttribute('aria-expanded','false');button.textContent='카카오톡 설정 열기';status.textContent='';
     loading=false;button.disabled=false;
   }
   button.addEventListener('click',async()=>{
@@ -16078,12 +16094,51 @@ if (typeof M4_REFERENCE_DEV_ENABLED !== 'undefined' && M4_REFERENCE_DEV_ENABLED)
         location:()=>window.location,getApiUrl:()=>getApiUrl(),defaultApiUrl:normalizeApiUrl(DEFAULT_API_URL),
         ensureActive:()=>ensureActiveSecuritySession({openModal:true}),sendSecureMutation
       },window.StudyNotificationCore,window.StudyNotificationPanel);
-      button.setAttribute('aria-expanded','true');button.textContent='학습 알림 설정 닫기';
+      button.setAttribute('aria-expanded','true');button.textContent='카카오톡 설정 닫기';
       status.textContent='서버 연동 및 계획·계정 조건이 충족되어야 발송할 수 있습니다.';
     }catch(_){if(ticket===serial){if(view){view.unmount();view=null;}container.hidden=true;status.textContent='학습 알림 연결을 확인하지 못했습니다.';}}
     finally{if(ticket===serial){loading=false;button.disabled=false;}}
   });
-  window.PEStudyNotificationEntry={close};
+  const tb=document.getElementById('studyTelegramOpenBtn'),th=document.getElementById('studyTelegramPanelHost'),ts=document.getElementById('studyTelegramEntryStatus');
+  const mb=document.getElementById('studyKakaoManualBtn'),mh=document.getElementById('studyKakaoManualHost'),ms=document.getElementById('studyKakaoManualStatus');
+  let tgView=null,tgTicket=0,tgBusy=false,manualView=null,manualTicket=0,manualBusy=false;
+  function closeTelegram(){
+    tgTicket++;tgView?.unmount();tgView=null;tgBusy=false;
+    if(th)th.hidden=true;if(ts)ts.textContent='';
+    if(tb){tb.disabled=false;tb.setAttribute('aria-expanded','false');tb.textContent='텔레그램 자동 발송 설정 열기';}
+  }
+  function closeManual(){
+    manualTicket++;manualView?.unmount();manualView=null;manualBusy=false;
+    if(mh)mh.hidden=true;if(ms)ms.textContent='';
+    if(mb){mb.disabled=false;mb.setAttribute('aria-expanded','false');}
+  }
+  if(tb&&th&&ts)tb.addEventListener('click',async()=>{
+    if(tgView){closeTelegram();return;}if(tgBusy)return;
+    if(!allowed()){ts.textContent='온라인 상태의 승인된 기본 서버에서만 사용할 수 있습니다.';return;}
+    const ticket=++tgTicket;tgBusy=true;tb.disabled=true;ts.textContent='텔레그램 서버 연결 확인 중';
+    try{
+      if(!await ensureActiveSecuritySession({openModal:true})){if(ticket===tgTicket)ts.textContent='ACTIVE 기기 인증이 필요합니다.';return;}
+      await loadIntegrated();if(ticket!==tgTicket)return;
+      const t=window.StudyNotificationClient.createTransport(host());
+      th.hidden=false;tgView=window.StudyNotificationIntegratedUI.mountTelegram(th,t,window.StudyNotificationCore,window.StudyNotificationPanel,{confirmDiscard:()=>window.confirm('저장하지 않은 변경을 버릴까요?'),confirmTest:()=>window.confirm('등록된 개인 텔레그램 봇 채팅방에 연결 테스트 메시지 1건을 보내시겠습니까?')});
+      tb.setAttribute('aria-expanded','true');tb.textContent='텔레그램 자동 발송 설정 닫기';ts.textContent='서버 승인 및 전환일 조건을 확인하세요.';
+    }catch(_){if(ticket===tgTicket){closeTelegram();ts.textContent='텔레그램 연결을 확인하지 못했습니다.';}}
+    finally{if(ticket===tgTicket){tgBusy=false;tb.disabled=false;}}
+  });
+  if(mb&&mh&&ms)mb.addEventListener('click',async()=>{
+    if(manualView){closeManual();return;}if(manualBusy)return;
+    if(!allowed()||!/^T\d{4}$/.test(currentTopicId||'')){ms.textContent='온라인 상태의 승인된 기본 서버와 현재 토픽이 필요합니다.';return;}
+    const id=currentTopicId,ticket=++manualTicket;manualBusy=true;mb.disabled=true;ms.textContent='신뢰기기 확인 중';
+    try{
+      if(!await ensureActiveSecuritySession({openModal:true})){if(ticket===manualTicket)ms.textContent='ACTIVE 기기 인증이 필요합니다.';return;}
+      await loadIntegrated();if(ticket!==manualTicket||id!==currentTopicId)return;
+      mh.hidden=false;manualView=window.StudyNotificationIntegratedUI.mountManual(mh,window.StudyNotificationClient.createTransport(host()),window.StudyNotificationCore,id,{getCurrentTopic:()=>currentTopicId,confirm:text=>window.confirm(text),onClose:closeManual});
+      mb.setAttribute('aria-expanded','true');ms.textContent='보낼 항목을 선택하세요.';
+    }catch(_){if(ticket===manualTicket){closeManual();ms.textContent='수동 전송 화면을 열지 못했습니다.';}}
+    finally{if(ticket===manualTicket){manualBusy=false;mb.disabled=false;}}
+  });
+  window.PEStudyNotificationEntry={close(){close();closeTelegram();},closeManual};
+
 })();
 </script>
 </body>

@@ -102,7 +102,7 @@ test('separate service histories and default profile',()=>{
  const f=fixture();f.run();const kakao=memory();legacy.saveSettings(kakao,owner,0,settings);
  assert.equal(legacy.status(kakao,owner,date).reserved,0);assert.equal(f.service.status(f.store,owner,date).confirmed,2);
 });
-test('GAS build deterministic and inert on load; no HTTP endpoints or auto trigger installation',()=>{
+test('GAS build deterministic and inert on load; signed HTTP routes and no auto trigger installation',()=>{
  const temp=fs.mkdtempSync(path.join(os.tmpdir(),'telegram-candidate-test-'));
  try{
   const a=path.join(temp,'a'),b=path.join(temp,'b');
@@ -111,7 +111,7 @@ test('GAS build deterministic and inert on load; no HTTP endpoints or auto trigg
   const deny=new Proxy({}, {get(_o,k){calls.push(k);throw Error('unexpected API on load');}});
   const context=vm.createContext({PropertiesService:deny,SpreadsheetApp:deny,ScriptApp:deny,UrlFetchApp:deny,LockService:deny,Utilities:deny,console:{log(){}}});
   vm.runInContext(code,context);assert.equal(calls.length,0);
-  assert.equal(typeof context.doGet,'undefined');assert.equal(typeof context.doPost,'undefined');assert.equal(typeof context.telegramScheduledTick,'function');
+  assert.equal(typeof context.doGet,'function');assert.equal(typeof context.doPost,'function');assert.equal(typeof context.telegramScheduledTick,'function');
   assert.equal(typeof context.telegramBeginPairing,'function');assert.equal(typeof context.telegramPauseSchedule,'function');
   assert.equal(JSON.parse(fs.readFileSync(path.join(a,'appsscript.json'),'utf8')).timeZone,'Asia/Seoul');
  }finally{fs.rmSync(temp,{recursive:true,force:true});}
