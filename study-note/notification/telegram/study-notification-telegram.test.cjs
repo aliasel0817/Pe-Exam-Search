@@ -1,0 +1,144 @@
+'use strict';
+const assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path'),vm=require('node:vm'),crypto=require('node:crypto');
+const core=require('../study-notification-core.js'),legacy=require('../study-notification-service.js'),tg=require('./study-notification-telegram.js'),{build}=require('./build-telegram-gas.cjs');
+let passed=0;
+function test(name,fn){fn();passed++;console.log('PASS '+name);}
+const copy=v=>JSON.parse(JSON.stringify(v));
+function memory(){
+ const state=new Map();let locked=false;
+ return {state,isLocked:()=>locked,exclusive(fn){assert.equal(locked,false);locked=true;try{return fn({get:k=>state.has(k)?copy(state.get(k)):null,list:p=>[...state].filter(([k])=>k.startsWith(p)).map(([key,value])=>({key,value:copy(value)})),commit:changes=>changes.forEach(c=>state.set(c.key,copy(c.value)))});}finally{locked=false;}}};
+}
+const owner='synthetic-telegram-owner',planId='synthetic-plan',start=Date.parse('2026-12-02T08:00:00+09:00'),date='2026-12-02';
+const settings={...core.DEFAULTS,enabled:true,planId,fields:['concept','keywords']};
+const plan={id:planId,name:'Synthetic',start:date,end:date,rounds:3,verified:true,activeRevision:1,activeHash:'a'.repeat(64),days:[{date,round:1,ids:['T0001','T0002','T0003']}]};
+const topics=new Map(plan.days[0].ids.map((id,i)=>[id,{topicId:id,topicName:'Synthetic '+i,concept:'가나다 🧪 <>& '.repeat(40),keywords:'K'}]));
+const token='12345678:'+'X'.repeat(40),binding={botId:'12345678',chatId:'987654321',userId:'987654321'};
+const accepted=(n=1,chat=987654321)=>({httpStatus:200,body:{ok:true,result:{message_id:n,chat:{id:chat,type:'private'}}}});
+const rejected=n=>({httpStatus:n,body:{ok:false,error_code:n,parameters:{retry_after:120}}});
+function fixture(over={}){
+ const store=memory(),calls=[];let now=start,approved=true,state=null,reply=accepted();
+ const transport=tg.createTransport({token,binding,ownerId:owner,dailyBudget:over.dailyBudget??600,monthlyBudget:18600},{
+  now:()=>now,approved:()=>approved,assertLocked:store.isLocked,readState:()=>state&&copy(state),writeState:s=>{state=copy(s);},
+  sleep:ms=>{now+=ms;},request:(method,payload)=>{calls.push({method,payload:copy(payload),at:now,budget:state.daily});if(reply instanceof Error)throw reply;return copy(reply);}
+ });
+ const service=legacy.withProfile(tg.profile);
+ service.saveSettings(store,owner,0,settings);
+ const deps={now:()=>now,ready:transport.ready,loadVerifiedPlan:()=>plan,isPlanCurrent:()=>true,loadTopic:(_o,id)=>topics.get(id),isTopicEligible:(_o,id)=>topics.has(id),sendSelf:transport.sendSelf,scheduleAllowed:core.isOperatingSchedule};
+ return {store,calls,transport,service,deps,setNow:v=>{now=v;},setApproved:v=>{approved=v;},setReply:v=>{reply=v;},state:()=>state,run:()=>service.runTick(store,owner,deps)};
+}
+test('original Kakao remains default 200-character profile',()=>{
+ const prepared=core.prepareTopic(topics.get('T0001'),settings);
+ assert.ok(prepared.parts.length>1);assert.ok(prepared.parts.every(p=>p.message.length<=200));
+ assert.equal(core.classifyKakaoOutcome(200,{result_code:0}),'confirmed');
+ assert.equal(core.classifyKakaoOutcome(200,{ok:true,result:{message_id:1}}),'unknown');
+});
+test('Telegram 4096 UTF-16 limit, exact body recovery, valid surrogates and headings',()=>{
+ const topic={...topics.get('T0001'),concept:'한글🚀\n<>&'.repeat(2000)};
+ const p=tg.prepareTopic(topic,settings);
+ assert.ok(p.parts.length>1);assert.equal(p.parts.map(x=>x.text).join(''),core.buildBody(topic,settings.fields));
+ assert.ok(p.parts.every(x=>x.message.length<=4096&&!/[\uD800-\uDBFF]$/.test(x.text)&&!/^[\uDC00-\uDFFF]/.test(x.text)));
+ assert.equal(p.parts[0].part,1);assert.equal(p.parts.at(-1).total,p.parts.length);
+ assert.equal(tg.prepareTopic(topics.get('T0001'),settings).parts.length,1);
+});
+test('strict Telegram response classifications',()=>{
+ assert.equal(tg.classifyOutcome(200,{ok:true,result:{message_id:1}}),'confirmed');
+ for(const n of [400,401,403,404,429])assert.equal(tg.classifyOutcome(n,{ok:false,error_code:n}),'rejected');
+ for(const [n,b] of [[0,null],[500,{ok:false,error_code:500}],[200,{ok:true}],[200,{result_code:0}],[403,{ok:true}],[200,{ok:true,result:{message_id:0}}]])assert.equal(tg.classifyOutcome(n,b),'unknown');
+});
+test('token and bot identity exact, private destination required',()=>{
+ assert.equal(tg.verifiedBot(token,{ok:true,result:{is_bot:true,id:12345678}}),'12345678');
+ assert.throws(()=>tg.verifiedBot(token,{ok:true,result:{is_bot:true,id:12}}));
+ assert.equal(tg.validateBinding(binding,token),true);
+ assert.equal(tg.validateBinding({...binding,chatId:'42'},token),false);
+ assert.equal(tg.validateBinding(binding,'bad-token'),false);
+});
+test('pairing exact fresh challenge, unique private user, no first-chat auto-binding',()=>{
+ const c={code:'b'.repeat(32),createdAt:start},m={from:{id:987654321,is_bot:false},chat:{id:987654321,type:'private'},date:start/1000,text:'/start '+c.code};
+ const body=rows=>({ok:true,result:rows.map(message=>({message}))});
+ assert.deepEqual(tg.pairingCandidate(body([m,m]),c,start+1000),{chatId:binding.chatId,userId:binding.userId});
+ for(const x of [{...m,text:'/start'},{...m,date:start/1000-1},{...m,chat:{...m.chat,type:'group'}},{...m,from:{...m.from,is_bot:true}},{...m,from:{...m.from,id:12}}])assert.throws(()=>tg.pairingCandidate(body([x]),c,start+1000));
+ assert.throws(()=>tg.pairingCandidate(body([m,{...m,from:{...m.from,id:12},chat:{...m.chat,id:12}}]),c,start+1000));
+ assert.throws(()=>tg.pairingCandidate(body([m]),c,start+600001));
+});
+test('message destination and fixed topic URL, no paid broadcast, no parse mode',()=>{
+ const p=tg.makePayload(binding,'<>& original','T0001');
+ assert.equal(p.chat_id,binding.chatId);assert.equal(p.text,'<>& original');assert.equal(p.allow_paid_broadcast,false);
+ assert.equal(p.reply_markup.inline_keyboard[0][0].url,tg.LINK+'?topicId=T0001');assert.equal(p.parse_mode,undefined);
+ assert.throws(()=>tg.makePayload(binding,'x','https://evil.invalid'));
+});
+test('scheduler sends two topics, accounts before request, no same-slot duplicate',()=>{
+ const f=fixture();const r=f.run();assert.equal(r.confirmedParts,2);assert.equal(f.calls.length,2);
+ assert.ok(f.calls[1].at-f.calls[0].at>=1200);assert.deepEqual(f.calls.map(c=>c.budget),[1,2]);
+ assert.equal(f.run().reason,'rate-held');f.setNow(start+300000);assert.equal(f.run().confirmedParts,1);
+ assert.equal(f.service.status(f.store,owner,date).confirmed,3);f.setNow(start+600000);assert.equal(f.run().reason,'nothing-to-send');assert.equal(f.calls.length,3);
+});
+test('disabled gate and end window prevent network',()=>{
+ const f=fixture();f.setApproved(false);assert.equal(f.run().reason,'not-ready');assert.equal(f.calls.length,0);
+ f.setApproved(true);f.setNow(Date.parse(date+'T18:00:00+09:00'));assert.equal(f.run().reason,'outside-window');assert.equal(f.calls.length,0);
+});
+test('durable unknown outcome held, never blindly retried',()=>{
+ const f=fixture();f.setReply(new Error('synthetic uncertain'));f.run();assert.equal(f.calls.length,1);assert.equal(f.service.status(f.store,owner,date).unknown,1);
+ f.setReply(accepted());f.setNow(start+300000);f.run();
+ const urls=f.calls.map(c=>c.payload.reply_markup.inline_keyboard[0][0].url);
+ assert.equal(urls.filter(x=>x.endsWith('T0001')).length,1);assert.equal(f.service.status(f.store,owner,date).unknown,1);
+});
+test('mismatched provider chat is unknown, no false success',()=>{
+ const f=fixture();f.setReply(accepted(1,12));f.run();assert.equal(f.service.status(f.store,owner,date).unknown,1);assert.equal(f.service.status(f.store,owner,date).confirmed,0);
+});
+test('429 hold and 403 fail closed',()=>{
+ const f=fixture();f.setReply(rejected(429));f.run();assert.equal(f.calls.length,1);assert.equal(f.service.status(f.store,owner,date).rejected,1);assert.ok(f.state().cooldownUntil>=start+120000);
+ f.store.exclusive(()=>assert.equal(f.transport.ready(owner),false));
+ const g=fixture();g.setReply(rejected(403));g.run();assert.equal(g.state().blocked,true);g.setNow(start+300000);assert.equal(g.run().reason,'not-ready');assert.equal(g.calls.length,1);
+});
+test('daily local budget and durable debit protect free usage',()=>{
+ const f=fixture({dailyBudget:1});assert.equal(f.run().confirmedParts,1);assert.equal(f.calls.length,1);f.setNow(start+300000);assert.equal(f.run().reason,'not-ready');assert.equal(f.state().daily,1);
+});
+test('trusted lock and deadline guard enforced',()=>{
+ const f=fixture();assert.throws(()=>f.transport.ready(owner));
+ f.store.exclusive(()=>{assert.equal(f.transport.sendSelf(owner,'x',start,()=>true,'T0001').notAttempted,true);assert.equal(f.transport.sendSelf(owner,'x',start+10000,()=>false,'T0001').notAttempted,true);});
+ assert.equal(f.calls.length,0);
+});
+test('separate service histories and default profile',()=>{
+ const f=fixture();f.run();const kakao=memory();legacy.saveSettings(kakao,owner,0,settings);
+ assert.equal(legacy.status(kakao,owner,date).reserved,0);assert.equal(f.service.status(f.store,owner,date).confirmed,2);
+});
+test('GAS build deterministic and inert on load; no HTTP endpoints or auto trigger installation',()=>{
+ const temp=fs.mkdtempSync(path.join(os.tmpdir(),'telegram-candidate-test-'));
+ try{
+  const a=path.join(temp,'a'),b=path.join(temp,'b');
+  assert.equal(build(a).sha256,build(b).sha256);
+  const code=fs.readFileSync(path.join(a,'Code.gs'),'utf8'),calls=[];
+  const deny=new Proxy({}, {get(_o,k){calls.push(k);throw Error('unexpected API on load');}});
+  const context=vm.createContext({PropertiesService:deny,SpreadsheetApp:deny,ScriptApp:deny,UrlFetchApp:deny,LockService:deny,Utilities:deny,console:{log(){}}});
+  vm.runInContext(code,context);assert.equal(calls.length,0);
+  assert.equal(typeof context.doGet,'undefined');assert.equal(typeof context.doPost,'undefined');assert.equal(typeof context.telegramScheduledTick,'function');
+  assert.equal(typeof context.telegramBeginPairing,'function');assert.equal(typeof context.telegramPauseSchedule,'function');
+  assert.equal(JSON.parse(fs.readFileSync(path.join(a,'appsscript.json'),'utf8')).timeZone,'Asia/Seoul');
+ }finally{fs.rmSync(temp,{recursive:true,force:true});}
+});
+test('GAS journal identity prevents sharing Kakao or MASTER workbook',()=>{
+ const header=['transactionId','index','count','key','payloadJson','sha256'];let name='PeExamStudyNotificationPrivate';
+ const sheet={getLastColumn:()=>6,getLastRow:()=>1,getRange:()=>({getValues:()=>[header]})};
+ const context=vm.createContext({SpreadsheetApp:{openById:()=>({getName:()=>name,getSheets:()=>[sheet],getSheetByName:()=>sheet})},LockService:{getScriptLock:()=>({tryLock:()=>true,releaseLock(){}})}});
+ vm.runInContext(fs.readFileSync(path.join(__dirname,'../study-notification-gas-store.gs'),'utf8'),context);
+ const adapter=context.StudyNotificationGasStore.createTelegram('syntheticPrivateId00000000');
+ assert.throws(()=>adapter.exclusive(()=>{}));name='topic_study_data';assert.throws(()=>adapter.exclusive(()=>{}));name='PeExamTelegramNotificationPrivate';
+ assert.equal(adapter.exclusive(tx=>tx.list('').length),0);
+});
+test('GAS pairing stores private binding, logs no token, refuses replay and token change',()=>{
+ const props=new Map([['PE_TELEGRAM_BOT_TOKEN',token],...['RELEASE_APPROVED','SCHEDULER_APPROVED','TEST_APPROVED'].map(k=>['PE_TELEGRAM_'+k,'NO'])]);
+ const p={getProperty:k=>props.get(k)||null,setProperty:(k,v)=>props.set(k,v),deleteProperty:k=>props.delete(k)};
+ const requests=[];
+ class Clock extends Date{static now(){return start;}}
+ const context=vm.createContext({Date:Clock,StudyNotificationTelegram:tg,Utilities:{DigestAlgorithm:{SHA_256:'sha'},Charset:{UTF_8:'utf8'},computeDigest:(_a,s)=>[...crypto.createHash('sha256').update(s).digest()],getUuid:()=> '12345678-1234-1234-1234-123456789abc',sleep(){}},
+  UrlFetchApp:{fetch(url,opts){const method=url.split('/').at(-1);requests.push(method);assert.equal(opts.followRedirects,false);
+   const body=method==='getMe'?{ok:true,result:{id:12345678,is_bot:true}}:{ok:true,result:[{message:{chat:{id:987654321,type:'private'},from:{id:987654321,is_bot:false},date:start/1000,text:'/start '+p.getProperty('PE_TELEGRAM_PAIRING_CODE')}}]};
+   return {getResponseCode:()=>200,getContentText:()=>JSON.stringify(body)};
+  }}});
+ vm.runInContext(fs.readFileSync(path.join(__dirname,'study-notification-telegram-gas.gs'),'utf8'),context);
+ const gas=context.StudyNotificationTelegramGas;
+ assert.equal(gas.beginPairing(p).ok,true);assert.equal(gas.finishPairing(p).connected,true);assert.equal(gas.connected(p),true);
+ assert.deepEqual(requests,['getMe','getUpdates']);assert.equal(p.getProperty('PE_TELEGRAM_PAIRING_CODE'),null);
+ assert.throws(()=>gas.finishPairing(p));p.setProperty('PE_TELEGRAM_BOT_TOKEN',token+'Y');assert.equal(gas.connected(p),false);
+});
+console.log('TELEGRAM_TEST_GROUPS='+passed);
