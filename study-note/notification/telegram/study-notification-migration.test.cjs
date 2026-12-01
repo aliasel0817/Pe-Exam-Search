@@ -46,7 +46,7 @@ function gas(map,scriptId,fetch){
 function set(m,p,v){for(const [k,x] of Object.entries(v))m.set(p+k,x);}
 const kp=new Map(),tp=new Map(),mp=new Map();
 set(kp,'PE_NOTIFICATION_',{PROJECT_MODE:'DEDICATED_NOTIFICATION',EXPECTED_SCRIPT_ID:kscript,MASTER_ID:master,PRIVATE_STORE_ID:kid,OWNER_ID:owner,TARGET_PLAN_ID:planId,RELAY_SECRET:ksecret,STATE_SECRET:'c'.repeat(64),
- KAKAO_CLIENT_ID:'synthetic-client',KAKAO_CLIENT_SECRET:'synthetic-client-secret',KAKAO_APP_ID:'12345',KAKAO_REDIRECT_URI:'https://aliasel0817.github.io/Pe-Exam-Search/study-note/notification/kakao-callback.html',
+ KAKAO_CLIENT_ID:'synthetic-client',KAKAO_CLIENT_SECRET:sha('fixture-only-kakao-client'),KAKAO_APP_ID:'12345',KAKAO_REDIRECT_URI:'https://aliasel0817.github.io/Pe-Exam-Search/study-note/notification/kakao-callback.html',
  LINK_URL:'https://aliasel0817.github.io/Pe-Exam-Search/study-note/study-note.html',DAILY_BUDGET:'600',MONTHLY_BUDGET:'18600',HTTP_APPROVED:'YES',RELEASE_APPROVED:'NO',SCHEDULER_APPROVED:'NO',TEST_APPROVED:'NO'});
 kp.set('PE_NOTIFICATION_PRIVATE_VAULT_'+sha(owner),JSON.stringify({schema:1,boundId:'987654321',armed:false,pending:null,token:{accessToken:'synthetic-k-access',accessUntil:now+12*3600000,refreshToken:'synthetic-k-refresh',refreshUntil:now+86400000},budget:null}));
 set(tp,'PE_TELEGRAM_',{PROJECT_MODE:'DEDICATED_TELEGRAM',EXPECTED_SCRIPT_ID:tscript,MASTER_ID:master,PRIVATE_STORE_ID:tid,OWNER_ID:owner,RELAY_SECRET:tsecret,BOT_TOKEN:token,DAILY_BUDGET:'600',MONTHLY_BUDGET:'18600',
