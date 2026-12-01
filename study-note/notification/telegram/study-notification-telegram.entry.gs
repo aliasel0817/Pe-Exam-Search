@@ -106,12 +106,15 @@ var PN4Telegram=(function(){
   });
  }
  function tick(){
-  if(!core.slotAt(Date.now(),core.DEFAULTS.intervalMinutes).inWindow)return {reason:'outside-window'};
+  const tickStartedAt=Date.now();
+  if(!core.slotAt(tickStartedAt,core.DEFAULTS.intervalMinutes).inWindow)return {reason:'outside-window'};
   const c=cfg();if(!release(c))return {reason:'disabled'};
   let runtime,ticket;
   try{runtime=StudyNotificationRuntime.gas(c.p);ticket=runtime.reserve();}catch(_){return {reason:'runtime-ledger-held'};}
   if(!ticket.ok)return {reason:ticket.reason};
   let result;
+  const timing={};
+  function measure(name,work){const at=Date.now();try{return work();}finally{timing[name+'Ms']=(timing[name+'Ms']||0)+Math.max(0,Date.now()-at);timing[name+'Calls']=(timing[name+'Calls']||0)+1;}}
   try{
    const reader=StudyNotificationPlanReader.createGasReader(c.master);
    let active=false,transport=null;
@@ -120,13 +123,14 @@ var PN4Telegram=(function(){
     return fn(tx);
    }finally{active=false;transport=null;}});}};
    result=service.runTick(store,OWNER,{now:()=>Date.now(),executionDeadline:ticket.deadline,scheduleAllowed:core.isOperatingSchedule,
-    ready:id=>transport.ready(id),loadVerifiedPlan:(id,p)=>id===OWNER?reader.loadVerifiedPlan(id,p):null,
-    isPlanCurrent:(id,p)=>id===OWNER&&reader.isPlanCurrent(id,p),
-    loadTopic:(id,t)=>id===OWNER?reader.loadTopic(id,t):null,
-    isTopicEligible:(id,t)=>id===OWNER&&reader.isTopicEligible(id,t)===true,
-    sendSelf:(id,msg,end,guard,t)=>transport.sendSelf(id,msg,end,guard,t)});
+    invocationStartedAt:tickStartedAt,finalNetworkGuard:true,
+     ready:id=>transport.ready(id),loadVerifiedPlan:(id,p)=>id===OWNER?measure('planRead',()=>reader.loadVerifiedPlan(id,p)):null,
+     isPlanCurrent:(id,p)=>id===OWNER&&measure('planCheck',()=>reader.isPlanCurrent(id,p)),
+     loadTopic:(id,t)=>id===OWNER?measure('topicRead',()=>reader.loadTopicExact(id,t)):null,
+     isTopicEligible:(id,t)=>id===OWNER&&measure('eligibility',()=>reader.isTopicEligible(id,t))===true,
+     sendSelf:(id,msg,end,guard,t,finalOnly)=>measure('transport',()=>transport.sendSelf(id,msg,end,guard,t,finalOnly))});
   }catch(_){result={reason:'tick-held'};}
-  try{return {...result,runtime:runtime.finish(ticket)};}catch(_){return {...result,runtimeReceipt:'held'};}
+  try{return {...result,timing,runtime:runtime.finish(ticket)};}catch(_){return {...result,timing,runtimeReceipt:'held'};}
  }
  function status(){
   const c=cfg(),record=service.readSettings(c.store,OWNER),date=core.kst(Date.now()).date;

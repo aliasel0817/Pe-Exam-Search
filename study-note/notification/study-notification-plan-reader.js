@@ -120,30 +120,36 @@
   // Already-reserved parts are intentionally immutable; deleted/excluded topics
   // require an explicit policy check in the production integration.
   let topicRows=null;
+  function topicValue(r){
+   if(!r||r[20]!=='Y')return null;
+   const text=v=>v==null?'':String(v);
+   return {topicId:r[0],topicName:text(r[8]),concept:text(r[9]),keywords:text(r[10]),mnemonic:text(r[11]),relatedTopics:text(r[12]),background:text(r[22]),features:text(r[23]),technicalComponents:text(r[24]),necessity:text(r[25])};
+  }
   function loadTopic(_owner,id){
    must(tid(id),'invalid topic ID');
    if(!topicRows)topicRows=read('암기장',TOPIC_HEADERS,[],20000);
    const matches=topicRows.filter(r=>r[0]===id);
    if(matches.length!==1)return null;
-   const r=matches[0];
-   if(r[20]!=='Y')return null;
-   const text=v=>v==null?'':String(v);
-   return {topicId:r[0],topicName:text(r[8]),concept:text(r[9]),keywords:text(r[10]),mnemonic:text(r[11]),relatedTopics:text(r[12]),background:text(r[22]),features:text(r[23]),technicalComponents:text(r[24]),necessity:text(r[25])};
+   return topicValue(matches[0]);
   }
   // Fresh exact-ID lookup: a deleted, duplicated or excluded topic must not
   // resume a previously reserved message. No old source contents are rewritten.
-  function isTopicEligible(_owner,id){
+  function exactTopicRow(id,width){
    must(tid(id),'invalid topic ID');
    const sh=ss.getSheetByName('암기장');
    must(sh&&JSON.stringify(sh.getRange(1,1,1,TOPIC_HEADERS.length).getValues()[0])===JSON.stringify(TOPIC_HEADERS),'source schema mismatch');
-   const n=sh.getLastRow();if(n<2)return false;
+   const n=sh.getLastRow();if(n<2)return null;
    must(n<=20001,'source capacity exceeded');
    const matches=sh.getRange(2,1,n-1,1).createTextFinder(id).matchEntireCell(true).matchCase(true).useRegularExpression(false).findAll();
-   if(matches.length!==1)return false;
-   const r=sh.getRange(matches[0].getRow(),1,1,21).getValues()[0];
-   return r[0]===id&&r[20]==='Y';
+   if(matches.length!==1)return null;
+   const r=sh.getRange(matches[0].getRow(),1,1,width).getValues()[0];
+   return r[0]===id&&r[20]==='Y'?r:null;
   }
-  return {loadVerifiedPlan,isPlanCurrent:isCurrent,loadTopic,isTopicEligible,inspectExactPlans,listVerifiedPlans};
+  // Telegram automatic ticks fetch only the exact assigned topic; no stale
+  // cross-invocation cache and no changes to source content or schema checks.
+  function loadTopicExact(_owner,id){return topicValue(exactTopicRow(id,TOPIC_HEADERS.length));}
+  function isTopicEligible(_owner,id){return exactTopicRow(id,21)!==null;}
+  return {loadVerifiedPlan,isPlanCurrent:isCurrent,loadTopic,loadTopicExact,isTopicEligible,inspectExactPlans,listVerifiedPlans};
  }
  return Object.freeze({metadata,verifySnapshot,createGasReader});
 });

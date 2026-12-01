@@ -85,17 +85,39 @@
       // Server-only opt-in. A Telegram claim may finish in the next wall-clock slot,
       // but never beyond the existing finite runtime ticket or end of the day window.
       const finishClaim=profile?.completeClaimWithinRuntime===true&&Number.isSafeInteger(cutoff);
+      const stable=finishClaim&&profile?.stableCadence===true;
+      const fast=finishClaim&&profile?.efficientAutomatic===true&&deps.finalNetworkGuard===true;
+      const intervalMs=settings.intervalMinutes*60000,jitterMs=30000;
+      // Use the trigger's start rather than variable configuration/journal latency.
+      const claimAt=stable&&Number.isSafeInteger(deps.invocationStartedAt)&&deps.invocationStartedAt<=now&&now-deps.invocationStartedAt<=60000?deps.invocationStartedAt:now;
       if(now>=cutoff)return {...result,reason:'runtime-deadline'};
       if(typeof deps.scheduleAllowed==='function'&&deps.scheduleAllowed(settings)!==true)return {...result,reason:'schedule-settings-required'};
-      const slot=core.slotAt(now,settings.intervalMinutes);
-      if(!slot.inWindow)return {...result,reason:'outside-window'};
+      const slot=core.slotAt(claimAt,settings.intervalMinutes),actualSlot=core.slotAt(now,settings.intervalMinutes);
+      if(!slot.inWindow||!actualSlot.inWindow||actualSlot.date!==slot.date)return {...result,reason:'outside-window'};
+      if(stable)result.slotMinute=slot.scheduledMinute;
       if(deps.ready(owner)!==true)return {...result,reason:'not-ready'};
       const last=tx.get(slotKey(owner));
       if(last&&(!Number.isFinite(last.nextEligibleAt)||typeof last.claimedKey!=='string'))throw Error('slot state invalid');
-      if(last&&now<last.nextEligibleAt)return {...result,reason:'rate-held'};
+      if(last){
+        let next=last.nextEligibleAt;
+        if(stable){
+          // Backward-compatible v2 journal: nextEligibleAt was claim time + 5 min.
+          // One global wall-clock slot across plan/settings changes, with a bounded
+          // 30-second jitter allowance (never adjacent-boundary bursts).
+          const k=JSON.parse(last.claimedKey);
+          must(Array.isArray(k)&&k.length===4&&k[0]===owner&&typeof k[1]==='string'&&Number.isInteger(k[3])&&k[3]>=core.START&&k[3]<core.END&&(k[3]-core.START)%settings.intervalMinutes===0,'invalid prior slot');
+          const prev=core.windowBounds(k[2]).start+(k[3]-core.START)*60000;
+          must(last.cadenceVersion===undefined||last.cadenceVersion===2,'unsupported cadence state');
+          const at=last.cadenceVersion===2?last.claimedAt:last.nextEligibleAt-intervalMs;
+          must(Number.isSafeInteger(at)&&at>=prev&&at<prev+intervalMs,'invalid prior claim time');
+          next=Math.max(prev+intervalMs,at+intervalMs-jitterMs);
+          if(last.cadenceVersion===2)must(last.nextEligibleAt===next,'invalid cadence deadline');
+        }
+        if(claimAt<next)return {...result,reason:'rate-held',...(stable?{nextEligibleAt:next}:{})};
+      }
       const plan=deps.loadVerifiedPlan(owner,settings.planId);
       const jobs=listJobs(tx,owner);
-      const proposal=core.proposeSlot({settings,now,ownerId:owner,plan,records:jobs,claimedSlotKeys:last?[last.claimedKey]:[]});
+      const proposal=core.proposeSlot({settings,now:claimAt,ownerId:owner,plan,records:jobs,claimedSlotKeys:last?[last.claimedKey]:[]});
       if(!['ready','nothing-to-send'].includes(proposal.reason))return {...result,reason:proposal.reason};
       const day=plan.days.find(d=>d.date===slot.date);
       const end=core.windowBounds(slot.date).end;
@@ -114,7 +136,9 @@
       // Claim durable slot before any external call. Crash here loses a slot, not a message.
       const fresh=core.slotAt(deps.now(),settings.intervalMinutes);
       if(deps.now()>=deadline||!validClaimSlot(fresh))return {...result,reason:'slot-expired'};
-      tx.commit([patch(slotKey(owner),{claimedKey:proposal.slotKey,nextEligibleAt:now+settings.intervalMinutes*60000,settingsVersion:record.version})]);
+      const slotEnd=Date.parse(slot.date+'T00:00:00+09:00')+(slot.scheduledMinute+settings.intervalMinutes)*60000;
+      const nextEligibleAt=stable?Math.max(slotEnd,claimAt+intervalMs-jitterMs):now+intervalMs;
+      tx.commit([patch(slotKey(owner),{claimedKey:proposal.slotKey,nextEligibleAt,settingsVersion:record.version,...(stable?{cadenceVersion:2,claimedAt:claimAt}:{})})]);
       let pendingVisited=0,stop=false;
       function defer(reason){if(finishClaim&&!result.deferredReason)result.deferredReason=reason;return false;}
       function timeAllowed(){const at=deps.now();return at>=deadline?defer(at>=end?'outside-window':'runtime-deadline'):true;}
@@ -122,36 +146,49 @@
         const n=core.slotAt(deps.now(),settings.intervalMinutes);
         return timeAllowed()&&(validClaimSlot(n)||defer('outside-window'))&&(deps.isPlanCurrent(owner,plan)===true||defer('plan-changed'))&&timeAllowed();
       }
-      function canSend(){return stillCurrent()&&(deps.ready(owner)===true||defer('not-ready'));}
+      function canSend(){return (fast?(timeAllowed()&&(validClaimSlot(core.slotAt(deps.now(),settings.intervalMinutes))||defer('outside-window'))):stillCurrent())&&(deps.ready(owner)===true||defer('not-ready'));}
       function eligibleTopic(id){
         if(typeof deps.isTopicEligible==='function')return deps.isTopicEligible(owner,id)===true;
         return deps.loadTopic(owner,id)?.topicId===id;
       }
-      function deliver(job){
-        if(!eligibleTopic(job.topicId)){result.held++;return;}
+      function deliver(job,newlyLoaded=false){
+        if((!fast||!newlyLoaded)&&!eligibleTopic(job.topicId)){result.held++;return;}
         const {rows}=recoverJob(tx,job);
         for(const r of rows){
           if(r.value.state==='confirmed')continue;
           if(r.value.state!=='pending'){result.held++;return;}
           if(result.attempted>=settings.maxMessagesPerSlot||!canSend()){stop=true;return;}
-          if(!eligibleTopic(job.topicId)){result.held++;return;}
+          if(!fast&&!eligibleTopic(job.topicId)){result.held++;return;}
           // Persist the uncertain marker before the request; on crash never resend blindly.
           tx.commit([patch(r.key,{...r.value,state:'sending'})]);
-          if(!canSend()||!eligibleTopic(job.topicId)){
+          if(!fast&&(!canSend()||!eligibleTopic(job.topicId))){
             tx.commit([patch(r.key,{...r.value,state:'pending'})]);
             stop=true;return;
           }
           let outcome='unknown',notAttempted=false;
           try{
-            const reply=deps.sendSelf(owner,r.value.message,deadline,()=>stillCurrent()&&eligibleTopic(job.topicId),job.topicId);
+            const guard=()=>stillCurrent()&&(eligibleTopic(job.topicId)||defer('topic-ineligible'));
+            const reply=deps.sendSelf(owner,r.value.message,deadline,guard,job.topicId,fast);
             // Only the trusted transport may certify that no message request was issued.
             notAttempted=reply?.notAttempted===true;
             if(!notAttempted)outcome=classify(reply?.httpStatus,reply?.body);
           }catch(_){/* request may have reached Kakao; do not retry */}
           if(!['confirmed','rejected','unknown'].includes(outcome))outcome='unknown';
-          if(notAttempted){tx.commit([patch(r.key,{...r.value,state:'pending'})]);defer('transport-not-attempted');stop=true;return;}
+          if(notAttempted){
+            if(fast&&timeAllowed()&&deps.ready(owner)!==true)defer('not-ready');
+            tx.commit([patch(r.key,{...r.value,state:'pending'})]);defer('transport-not-attempted');stop=true;return;
+          }
           result.attempted++;
-          tx.commit([patch(r.key,{...r.value,state:outcome})]);
+          if(fast){
+            // Atomically record the receipt and the job's derived state. The
+            // durable sending marker above is still written/read back before I/O.
+            r.value={...r.value,state:outcome};
+            const states=rows.map(row=>row.value.state);
+            const status=states.includes('unknown')?'unknown':states.includes('rejected')?'rejected':states.every(x=>x==='confirmed')?'confirmed':'pending';
+            const changes=[patch(r.key,r.value)];
+            if(job.status!==status){const {key,...value}=job;changes.push(patch(key,{...value,status}));job={...job,status};}
+            tx.commit(changes);
+          }else tx.commit([patch(r.key,{...r.value,state:outcome})]);
           if(outcome==='confirmed')result.confirmedParts++;
           else {result.held++;recoverJob(tx,job);stop=true;return;}
         }
@@ -168,10 +205,10 @@
         const topic=deps.loadTopic(owner,candidate.topicId);
         if(!topic||topic.topicId!==candidate.topicId){result.held++;continue;}
         const prepared=prepare(topic,settings);
-        if(!canSend())break;
+        if(!(fast?stillCurrent():canSend()))break;
         const job=reserve(tx,candidate,prepared,record.version,topic.topicName,deps.now());
         result.reserved++;
-        deliver(job);
+        deliver(job,true);
       }
       return {...result,reason:'processed',capacityRisk:proposal.capacityRisk===true};
     });

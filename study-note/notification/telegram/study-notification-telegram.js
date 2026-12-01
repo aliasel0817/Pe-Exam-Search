@@ -76,14 +76,14 @@
   }
   function eligible(target,n,s){return target===config.ownerId&&deps.approved(target)===true&&core.slotAt(n,core.DEFAULTS.intervalMinutes).inWindow&&!s.blocked&&n>=s.cooldownUntil&&s.daily<daily&&s.monthly<monthly;}
   function ready(target){const n=clock();return eligible(target,n,state(n));}
-  function sendSelf(target,message,deadline,guard,topicId){
+  function sendSelf(target,message,deadline,guard,topicId,finalOnly=false){
    must(Number.isSafeInteger(deadline)&&typeof guard==='function','send guard required');
    const payload=makePayload(binding,message,topicId),skip={notAttempted:true};
    const n=clock(),s=state(n),wait=Math.max(0,1200-(n-s.lastAt));
-   if(!eligible(target,n,s)||n+wait>=deadline||guard()!==true)return skip;
+   if(!eligible(target,n,s)||n+wait>=deadline||(!finalOnly&&guard()!==true))return skip;
    if(wait)deps.sleep(wait);
    const at=clock(),fresh=state(at);
-   if(!eligible(target,at,fresh)||at>=deadline||guard()!==true)return skip;
+   if(!eligible(target,at,fresh)||at>=deadline||(!finalOnly&&guard()!==true))return skip;
    // Persist quota before I/O; never refund an uncertain request.
    fresh.daily++;fresh.monthly++;fresh.lastAt=at;deps.writeState(fresh);
    if(!eligibleAfterDebit(target,deadline,guard))return skip;
@@ -111,6 +111,6 @@
   }
   return Object.freeze({ready,sendSelf});
  }
- const profile=Object.freeze({maxMessageLength:MAX,prepareTopic,classifyOutcome,completeClaimWithinRuntime:true});
+ const profile=Object.freeze({maxMessageLength:MAX,prepareTopic,classifyOutcome,completeClaimWithinRuntime:true,stableCadence:true,efficientAutomatic:true});
  return Object.freeze({MAX,LINK,profile,prepareTopic,classifyOutcome,tokenBotId,verifiedBot,pairingCandidate,validateBinding,makePayload,createTransport});
 });
