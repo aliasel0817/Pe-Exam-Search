@@ -1,7 +1,11 @@
 // Study planner additive rollout; keep existing shell caching semantics.
-const CACHE_NAME = 'pe-study-note-shell-v4-6-29-telegram-only-20261201';
+const CACHE_NAME = 'pe-study-note-shell-v4-6-30-free-local-tts-20261202';
 const APP_SHELL = [
   './study-note.html',
+  './tts/free-local/controller.js',
+  './tts/free-local/supertonic-worker.mjs',
+  './tts/free-local/model-assets.mjs',
+  './tts/free-local/supertonic-helper.mjs',
   './image-upload-optimizer.js',
   './personal-note.js',
   './personal-note.css',
@@ -49,6 +53,23 @@ self.addEventListener('fetch', event => {
   // OAuth callback queries or notification modules, including future shell additions.
   if (url.pathname.includes('/notification/')) return;
 
+  // Exact pinned ORT runtime only; never download it until AI TTS is selected.
+  const isFreeTtsRuntime = ['/tts/free-local/vendor/ort.webgpu.min.mjs',
+    '/tts/free-local/vendor/ort-wasm-simd-threaded.asyncify.mjs',
+    '/tts/free-local/vendor/ort-wasm-simd-threaded.asyncify.wasm'].some(asset => url.pathname.endsWith(asset));
+  if (isFreeTtsRuntime) {
+    event.respondWith((async () => {
+      let cache;
+      try { cache = await caches.open('pe-free-tts-runtime-ort-1.31.1'); } catch (_) {}
+      const hit = await cache?.match(event.request).catch(() => null);
+      if (hit) return hit;
+      const response = await fetch(event.request);
+      if (response.ok) { try { await cache?.put(event.request, response.clone()); } catch (_) {} }
+      return response;
+    })());
+    return;
+  }
+  const isFreeTtsAsset = /\/tts\/free-local\/(?:controller\.js|supertonic-worker\.mjs|model-assets\.mjs|supertonic-helper\.mjs|vendor\/ort(?:\.|-)[^/]+\.(?:mjs|wasm))$/.test(url.pathname);
   const isStudyNoteHtml = url.pathname.endsWith('/study-note.html');
   const isManifest = url.pathname.endsWith('/manifest.webmanifest');
   const isPlannerAsset = ['/study-planner.js','/study-planner-sync.js','/study-planner-sync-ux.js',
@@ -60,10 +81,10 @@ self.addEventListener('fetch', event => {
     .some(asset => url.pathname.endsWith(asset));
   const isTextHighlightAsset = ['/text-highlight-core.js','/text-highlight-storage.js','/text-highlights.js','/text-highlight.css']
     .some(asset => url.pathname.endsWith(asset));
-  if (!isStudyNoteHtml && !isManifest && !isPlannerAsset && !isLearningSyncAsset && !isImageOptimizerAsset && !isPersonalNoteAsset && !isTextHighlightAsset) return;
+  if (!isFreeTtsAsset && !isStudyNoteHtml && !isManifest && !isPlannerAsset && !isLearningSyncAsset && !isImageOptimizerAsset && !isPersonalNoteAsset && !isTextHighlightAsset) return;
 
   // HTML은 network-first: GitHub에 새 버전을 올리면 다음 접속/새로고침에서 우선 최신 파일을 사용한다.
-  if (isStudyNoteHtml || isPlannerAsset || isLearningSyncAsset || isImageOptimizerAsset || isPersonalNoteAsset || isTextHighlightAsset) {
+  if (isFreeTtsAsset || isStudyNoteHtml || isPlannerAsset || isLearningSyncAsset || isImageOptimizerAsset || isPersonalNoteAsset || isTextHighlightAsset) {
     event.respondWith(
       fetch(event.request, { cache: 'no-store' })
         .then(response => {

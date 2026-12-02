@@ -1,0 +1,2 @@
+# Preserve original upstream distribution bytes for the SHA-256 lock.
+vendor/** -text
