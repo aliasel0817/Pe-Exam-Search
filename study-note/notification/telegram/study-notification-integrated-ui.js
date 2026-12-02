@@ -9,7 +9,7 @@
  function mountTelegram(container,transport,core,panel,options={}){
   const t={snapshot:transport.telegramSnapshot,save:transport.telegramSave,preview:transport.telegramPreview,history:transport.telegramHistory,
    begin:transport.telegramBegin,finish:transport.telegramFinish,test:data=>transport.telegramTest({...data,confirm:true})};
-  return panel.mount(container,t,core,{channel:'telegram',confirmDiscard:options.confirmDiscard,confirmTest:options.confirmTest});
+  return panel.mount(container,t,(typeof core.telegramSchedule==='function'?core.telegramSchedule():core),{channel:'telegram',confirmDiscard:options.confirmDiscard,confirmTest:options.confirmTest});
  }
  return Object.freeze({mountTelegram});
 });

@@ -2,7 +2,7 @@
  * Do not put this bundle in the existing Kakao or main Apps Script project. */
 var PN4Telegram=(function(){
  'use strict';
- const core=StudyNotificationCore,telegram=StudyNotificationTelegram,OWNER='telegram-single-owner-v1';
+ const core=StudyNotificationCore.telegramSchedule(),telegram=StudyNotificationTelegram,OWNER='telegram-single-owner-v1';
  const service=StudyNotificationServiceFactory(core,telegram.profile);
  const must=(v,m)=>{if(!v)throw Error(m);};
  const TARGET='제141회 정보관리 기술사 - 3회독 스케쥴링';
@@ -63,11 +63,11 @@ var PN4Telegram=(function(){
   must(flag(c.p,'RELEASE_APPROVED')==='YES'&&flag(c.p,'SCHEDULER_APPROVED')==='NO'&&flag(c.p,'TEST_APPROVED')==='NO','arm requires release YES, scheduler/test NO');
   must(canEnable(c),'telegram cutover/binding required');
   const old=service.readSettings(c.store,OWNER);
-  must(old.settings&&!old.settings.enabled&&core.isOperatingSchedule(old.settings),'prepare disabled settings first');
+  must(old.settings&&!old.settings.enabled&&core.isOperatingSchedule(core.operatingSettings(old.settings)),'prepare disabled settings first');
   const reader=StudyNotificationPlanReader.createGasReader(c.master);
   verifiedPlan(c,reader,old.settings.planId);
   must(flag(c.p,'RELEASE_APPROVED')==='YES'&&flag(c.p,'SCHEDULER_APPROVED')==='NO'&&flag(c.p,'TEST_APPROVED')==='NO','activation changed');
-  const r=service.saveSettings(c.store,OWNER,old.version,{...old.settings,enabled:true});
+  const r=service.saveSettings(c.store,OWNER,old.version,{...core.operatingSettings(old.settings),enabled:true});
   return {ok:r.ok===true,settingsVersion:r.version,enabled:r.ok===true,schedulerEnabled:false};
  }
  function pause(){
@@ -93,7 +93,7 @@ var PN4Telegram=(function(){
    must(!old||old.state==='not-attempted','test already attempted; do not retry uncertain sends');
    const deadline=Math.min(now+30000,window.end);
    const guard=()=>testGate(c)&&Date.now()<deadline&&reader.isPlanCurrent(OWNER,plan)&&reader.isTopicEligible(OWNER,topic)===true;
-   const transport=StudyNotificationTelegramGas.create(c.p,OWNER,locked,id=>id===OWNER&&testGate(c));
+   const transport=StudyNotificationTelegramGas.create(c.p,OWNER,locked,id=>id===OWNER&&testGate(c),core);
    if(!guard()||!transport.ready(OWNER))return {ok:false,reason:'not-ready'};
    tx.commit([{key:k,value:{state:'sending',at:now,topicId:topic}}]);
    let outcome='unknown';
@@ -110,8 +110,8 @@ var PN4Telegram=(function(){
   if(!core.slotAt(tickStartedAt,core.DEFAULTS.intervalMinutes).inWindow)return {reason:'outside-window'};
   const c=cfg();if(!release(c))return {reason:'disabled'};
   let runtime,ticket;
-  try{runtime=StudyNotificationRuntime.gas(c.p);ticket=runtime.reserve();}catch(_){return {reason:'runtime-ledger-held'};}
-  if(!ticket.ok)return {reason:ticket.reason};
+  try{runtime=StudyNotificationRuntime.gas(c.p,{telegramBatch:true});ticket=runtime.reserve();}catch(_){return {reason:'runtime-ledger-held'};}
+  if(!ticket.ok)return {reason:ticket.reason,...(ticket.nextEligibleAt?{nextEligibleAt:ticket.nextEligibleAt}:{}),...(Number.isSafeInteger(ticket.usedMs)?{usedMs:ticket.usedMs,remainingMs:ticket.remainingMs,nextBudgetAt:ticket.nextBudgetAt}:{})};
   let result;
   const timing={};
   function measure(name,work){const at=Date.now();try{return work();}finally{timing[name+'Ms']=(timing[name+'Ms']||0)+Math.max(0,Date.now()-at);timing[name+'Calls']=(timing[name+'Calls']||0)+1;}}
@@ -119,14 +119,15 @@ var PN4Telegram=(function(){
    const reader=StudyNotificationPlanReader.createGasReader(c.master);
    let active=false,transport=null;
    const store={exclusive(fn){return withLock(c,(tx,locked)=>{active=true;try{
-    transport=StudyNotificationTelegramGas.create(c.p,OWNER,()=>active&&locked(),id=>id===OWNER&&release(c));
+    transport=StudyNotificationTelegramGas.create(c.p,OWNER,()=>active&&locked(),id=>id===OWNER&&release(c),core);
     return fn(tx);
    }finally{active=false;transport=null;}});}};
    result=service.runTick(store,OWNER,{now:()=>Date.now(),executionDeadline:ticket.deadline,scheduleAllowed:core.isOperatingSchedule,
-    invocationStartedAt:tickStartedAt,finalNetworkGuard:true,
+    invocationStartedAt:ticket.at,finalNetworkGuard:true,
      ready:id=>transport.ready(id),loadVerifiedPlan:(id,p)=>id===OWNER?measure('planRead',()=>reader.loadVerifiedPlan(id,p)):null,
      isPlanCurrent:(id,p)=>id===OWNER&&measure('planCheck',()=>reader.isPlanCurrent(id,p)),
      loadTopic:(id,t)=>id===OWNER?measure('topicRead',()=>reader.loadTopicExact(id,t)):null,
+     loadTopics:(id,ids)=>id===OWNER?measure('topicBatchRead',()=>reader.loadTopicsExact(id,ids)):new Map(),
      isTopicEligible:(id,t)=>id===OWNER&&measure('eligibility',()=>reader.isTopicEligible(id,t))===true,
      sendSelf:(id,msg,end,guard,t,finalOnly)=>measure('transport',()=>transport.sendSelf(id,msg,end,guard,t,finalOnly))});
   }catch(_){result={reason:'tick-held'};}
@@ -160,7 +161,7 @@ var PN4Telegram=(function(){
    const last=tx.get('test|'+encodeURIComponent(OWNER)+'|'+date);
    const connected=StudyNotificationTelegramGas.connected(c.p),ready=canEnable(c);
    const next=Math.max(now,core.windowBounds(date).start,service.nextEligible(st,OWNER)||0);
-   return {date,settingsVersion:r.version,settings:r.settings,defaultPlanId:defaultId,selectedPlanReady,plans,
+   return {date,settingsVersion:r.version,settings:r.settings?core.operatingSettings(r.settings):null,defaultPlanId:defaultId,selectedPlanReady,plans,
     account:{connected,armed:r.settings?.enabled===true,refreshExpired:false},
     releaseReady:ready,schedulerReady:release(c),cutoverDate:cutoverConfigured(c)?flag(c.p,'NOT_BEFORE_DATE'):null,
     pairingReady:StudyNotificationTelegramGas.flagsOff(c.p)&&!connected,
@@ -171,13 +172,13 @@ var PN4Telegram=(function(){
  }
  function apiSave(c,data){
   must(data&&Number.isSafeInteger(data.expectedVersion)&&data.expectedVersion>=0,'expected version required');
-  const s=core.cleanSettings(data.settings);
+  const s=core.operatingSettings(data.settings);
   return withLock(c,tx=>{
    const st=scoped(tx),old=service.readSettings(st,OWNER);
    if(old.version!==data.expectedVersion)return {ok:false,reason:'settings-conflict',version:old.version};
    // A stale/removed selection can always be paused, even if source is unavailable.
    if(!s.enabled&&old.settings?.planId===s.planId){
-    if(JSON.stringify({...s,enabled:old.settings.enabled})===JSON.stringify(old.settings))return service.saveSettings(st,OWNER,old.version,s);
+    if(JSON.stringify({...s,enabled:old.settings.enabled})===JSON.stringify(core.operatingSettings(old.settings)))return service.saveSettings(st,OWNER,old.version,s);
    }
    const reader=StudyNotificationPlanReader.createGasReader(c.master);
    verifiedPlan(c,reader,s.planId);
@@ -186,7 +187,7 @@ var PN4Telegram=(function(){
   });
  }
  function apiPreview(c,data){
-  const s=core.cleanSettings(data);
+  const s=core.operatingSettings(data);
   const reader=StudyNotificationPlanReader.createGasReader(c.master),p=verifiedPlan(c,reader,s.planId);
   const day=p.days.find(d=>d.date===core.kst(Date.now()).date);
   const id=day?.ids.find(t=>reader.loadTopic(OWNER,t)?.topicId===t&&reader.isTopicEligible(OWNER,t)===true);

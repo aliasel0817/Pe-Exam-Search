@@ -141,7 +141,7 @@ check('Telegram settings CAS, current plan preview, history and no implicit enab
  const r=call('telegramsave',{expectedVersion:0,settings});assert.equal(r.version,1);
  assert.equal(call('telegramsave',{expectedVersion:0,settings}).reason,'settings-conflict');
  assert.throws(()=>call('telegramsave',{expectedVersion:1,settings:{...settings,enabled:true}}));
- const s=call('telegramsnapshot');assert.equal(s.settings.enabled,false);assert.equal(s.stats.assigned,4);assert.equal(s.account.connected,true);
+ const s=call('telegramsnapshot');assert.equal(s.settings.enabled,false);assert.equal(s.settings.intervalMinutes,30);assert.equal(s.settings.maxTopicsPerSlot,12);assert.equal(s.stats.assigned,4);assert.equal(s.account.connected,true);
  const p=call('telegrampreview',settings);assert.equal(p.parts.length,1);assert.ok(p.parts[0].length>200);
  const h=call('telegramhistory',{scope:'unconfirmed-today',date,offset:0,limit:20});assert.equal(h.total,4);assert.equal(sendCount(),0);
 });
@@ -163,9 +163,9 @@ check('explicit cutover + main channel arbitration, actual tick, pause and indep
  tp.set('PE_TELEGRAM_SCHEDULER_APPROVED','YES');
  assert.equal(tg.telegramScheduledTick().reason,'disabled');assert.equal(sendCount(),1);
  tp.set('PE_TELEGRAM_NOT_BEFORE_DATE',date);now=start+8*3600000+5*60000;
- const result=tg.telegramScheduledTick();assert.equal(result.confirmedParts,2,JSON.stringify(result));
- assert.equal(sendCount(),3);const s=call('telegramsnapshot');assert.equal(s.stats.confirmed,2);
- assert.equal(call('telegramhistory',{date,offset:0,limit:20}).total,2);
+ const result=tg.telegramScheduledTick();assert.equal(result.confirmedParts,3,JSON.stringify(result));assert.equal(result.held,1);assert.equal(result.timing.topicBatchReadCalls,1);
+ assert.equal(sendCount(),4);const s=call('telegramsnapshot');assert.equal(s.stats.confirmed,3);
+ assert.equal(call('telegramhistory',{date,offset:0,limit:20}).total,3);
  assert.equal(kg.notificationScheduledTick().reason,'disabled');
  kp.set('PE_NOTIFICATION_AUTOMATIC_CHANNEL','TELEGRAM');kp.set('PE_NOTIFICATION_RELEASE_APPROVED','YES');kp.set('PE_NOTIFICATION_SCHEDULER_APPROVED','YES');
  assert.equal(kg.notificationScheduledTick().reason,'disabled');kp.set('PE_NOTIFICATION_SCHEDULER_APPROVED','NO');
@@ -176,7 +176,8 @@ check('explicit cutover + main channel arbitration, actual tick, pause and indep
  assert.equal(directK.verifyResponse(directTest,post(kg,directTest)).reason,'notification-request-failed');
  assert.equal(kCalls.length,0);
  assert.equal(call('telegramsave',{expectedVersion:2,settings}).version,3);
- now+=5*60000;assert.equal(tg.telegramScheduledTick().reason,'disabled');assert.equal(sendCount(),3);
+ now+=5*60000;assert.equal(tg.telegramScheduledTick().reason,'batch-slot-held');assert.equal(sendCount(),4);
+ now+=30*60000;assert.equal(tg.telegramScheduledTick().reason,'disabled');assert.equal(sendCount(),4);
  assert.equal(call('telegramsnapshot').settings.enabled,false);
 });
 check('actual journals separate, no MASTER mutation, no cross-channel key copies',()=>{

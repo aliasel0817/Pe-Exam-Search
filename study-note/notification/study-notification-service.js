@@ -16,7 +16,9 @@
   const clone=o=>JSON.parse(JSON.stringify(o));
   const scope=(kind,owner)=>kind+'|'+enc(owner)+'|';
   const settingsKey=o=>scope('settings',o);
-  const slotKey=o=>scope('slot',o);
+  const batch=core.telegramBatch===true;
+  const legacySlotKey=o=>scope('slot',o);
+  const slotKey=o=>scope(batch?'slot-batch':'slot',o);
   const jobPrefix=o=>scope('job',o);
   const jobKey=(o,p,d,t)=>jobPrefix(o)+[p,d,t].map(enc).join('|');
   const partPrefix=j=>'part|'+j+'|';
@@ -63,15 +65,18 @@
     if(changes.length)tx.commit(changes);
     return {job,rows};
   }
-  function reserve(tx,candidate,prepared,settingsVersion,topicName,reservedAt){
+  function reservation(tx,candidate,prepared,settingsVersion,topicName,reservedAt){
     const key=jobKey(candidate.ownerId,candidate.planId,candidate.date,candidate.topicId);
     must(!tx.get(key),'duplicate reservation');
     must(prepared.topicId===candidate.topicId&&Array.isArray(prepared.parts)&&prepared.parts.length>0&&prepared.parts.every((p,i)=>p.part===i+1&&p.total===prepared.parts.length&&typeof p.message==="string"&&p.message.length>0&&p.message.length<=messageLimit),'message identity mismatch');
     const job={...candidate,settingsVersion,status:'pending',partCount:prepared.parts.length,topicName,reservedAt};
     const changes=[patch(key,job)];
     for(const p of prepared.parts)changes.push(patch(partKey(key,p.part),{part:p.part,total:p.total,message:p.message,state:'pending'}));
-    tx.commit(changes);
-    return {...job,key};
+    return {job:{...job,key},changes};
+  }
+  function reserve(tx,candidate,prepared,settingsVersion,topicName,reservedAt){
+    const r=reservation(tx,candidate,prepared,settingsVersion,topicName,reservedAt);
+    tx.commit(r.changes);return r.job;
   }
   function runTick(store,owner,deps){
     checkOwner(owner);
@@ -80,7 +85,7 @@
       const record=tx.get(settingsKey(owner));
       const result={reason:'disabled',attempted:0,confirmedParts:0,held:0,reserved:0};
       if(!record?.settings?.enabled)return result;
-      const settings=core.cleanSettings(record.settings),now=deps.now();
+      const settings=batch?core.operatingSettings(record.settings):core.cleanSettings(record.settings),now=deps.now();
       const cutoff=Number.isSafeInteger(deps.executionDeadline)?deps.executionDeadline:Infinity;
       // Server-only opt-in. A Telegram claim may finish in the next wall-clock slot,
       // but never beyond the existing finite runtime ticket or end of the day window.
@@ -89,7 +94,7 @@
       const fast=finishClaim&&profile?.efficientAutomatic===true&&deps.finalNetworkGuard===true;
       const intervalMs=settings.intervalMinutes*60000,jitterMs=30000;
       // Use the trigger's start rather than variable configuration/journal latency.
-      const claimAt=stable&&Number.isSafeInteger(deps.invocationStartedAt)&&deps.invocationStartedAt<=now&&now-deps.invocationStartedAt<=60000?deps.invocationStartedAt:now;
+      const claimAt=stable&&Number.isSafeInteger(deps.invocationStartedAt)&&deps.invocationStartedAt<=now&&now-deps.invocationStartedAt<=(batch?180000:60000)?deps.invocationStartedAt:now;
       if(now>=cutoff)return {...result,reason:'runtime-deadline'};
       if(typeof deps.scheduleAllowed==='function'&&deps.scheduleAllowed(settings)!==true)return {...result,reason:'schedule-settings-required'};
       const slot=core.slotAt(claimAt,settings.intervalMinutes),actualSlot=core.slotAt(now,settings.intervalMinutes);
@@ -97,6 +102,12 @@
       if(stable)result.slotMinute=slot.scheduledMinute;
       if(deps.ready(owner)!==true)return {...result,reason:'not-ready'};
       const last=tx.get(slotKey(owner));
+      // Retain the legacy key for rollback. The shared per-day/round job ledger
+      // still deduplicates all deliveries, including the pre-migration sends.
+      if(batch){
+        const old=tx.get(legacySlotKey(owner));
+        if(old){must(Number.isSafeInteger(old.nextEligibleAt)&&typeof old.claimedKey==='string','invalid legacy slot');if(claimAt<old.nextEligibleAt)return {...result,reason:'rate-held',nextEligibleAt:old.nextEligibleAt};}
+      }
       if(last&&(!Number.isFinite(last.nextEligibleAt)||typeof last.claimedKey!=='string'))throw Error('slot state invalid');
       if(last){
         let next=last.nextEligibleAt;
@@ -165,13 +176,13 @@
             tx.commit([patch(r.key,{...r.value,state:'pending'})]);
             stop=true;return;
           }
-          let outcome='unknown',notAttempted=false;
+          let outcome='unknown',notAttempted=false,rateLimited=false;
           try{
             const guard=()=>stillCurrent()&&(eligibleTopic(job.topicId)||defer('topic-ineligible'));
             const reply=deps.sendSelf(owner,r.value.message,deadline,guard,job.topicId,fast);
             // Only the trusted transport may certify that no message request was issued.
             notAttempted=reply?.notAttempted===true;
-            if(!notAttempted)outcome=classify(reply?.httpStatus,reply?.body);
+            if(!notAttempted){outcome=classify(reply?.httpStatus,reply?.body);rateLimited=batch&&reply?.httpStatus===429&&reply?.body?.ok===false&&reply.body.error_code===429&&outcome==='rejected';}
           }catch(_){/* request may have reached Kakao; do not retry */}
           if(!['confirmed','rejected','unknown'].includes(outcome))outcome='unknown';
           if(notAttempted){
@@ -179,6 +190,12 @@
             tx.commit([patch(r.key,{...r.value,state:'pending'})]);defer('transport-not-attempted');stop=true;return;
           }
           result.attempted++;
+          // A verified 429 means Telegram did not accept this request. Limit
+          // retries; never replay unknown, sending, or existing rejected rows.
+          if(rateLimited&&Number.isSafeInteger(r.value.safeRetries??0)&&(r.value.safeRetries??0)<2){
+            tx.commit([patch(r.key,{...r.value,state:'pending',safeRetries:(r.value.safeRetries??0)+1})]);
+            defer('telegram-rate-limited');stop=true;return;
+          }
           if(fast){
             // Atomically record the receipt and the job's derived state. The
             // durable sending marker above is still written/read back before I/O.
@@ -197,8 +214,32 @@
       for(const j of pending){
         // Continuations do not consume the NEW topic allocation limit, but
         // remain subject to the same total message/attempt cap and deadline.
-        if(stop||pendingVisited>=settings.maxMessagesPerSlot||result.attempted>=settings.maxMessagesPerSlot)break;
+        if(stop||pendingVisited>=(batch?settings.maxTopicsPerSlot:settings.maxMessagesPerSlot)||result.attempted>=settings.maxMessagesPerSlot)break;
         pendingVisited++;deliver(j);
+      }
+      if(batch){
+        // Fetch the candidate set together, then reserve in one durable batch.
+        // Final live plan, topic, binding and time checks remain per message.
+        const count=Math.max(0,settings.maxTopicsPerSlot-pendingVisited);
+        const selected=proposal.candidates.slice(0,count);
+        if(!stop&&selected.length&&result.attempted<settings.maxMessagesPerSlot&&canSend()){
+          const ids=selected.map(c=>c.topicId);
+          const topics=typeof deps.loadTopics==='function'?deps.loadTopics(owner,ids):new Map(ids.map(id=>[id,deps.loadTopic(owner,id)]));
+          if(stillCurrent()&&canSend()){
+            const allocations=[];
+            for(const candidate of selected){
+              if(!timeAllowed())break;
+              const topic=topics.get(candidate.topicId);
+              if(!topic||topic.topicId!==candidate.topicId){result.held++;continue;}
+              allocations.push(reservation(tx,candidate,prepare(topic,settings),record.version,topic.topicName,deps.now()));
+            }
+            if(allocations.length&&timeAllowed()){
+              tx.commit(allocations.flatMap(a=>a.changes));result.reserved+=allocations.length;
+              for(const a of allocations){if(stop||!canSend())break;deliver(a.job,true);}
+            }
+          }
+        }
+        return {...result,reason:'processed',capacityRisk:proposal.capacityRisk===true};
       }
       for(const candidate of proposal.candidates){
         if(stop||result.reserved>=settings.maxTopicsPerSlot||result.attempted>=settings.maxMessagesPerSlot||!canSend())break;
@@ -282,7 +323,7 @@
     });
   }
   function nextEligible(store,owner){
-    checkOwner(owner);return store.exclusive(tx=>tx.get(slotKey(owner))?.nextEligibleAt||null);
+    checkOwner(owner);return store.exclusive(tx=>Math.max(tx.get(slotKey(owner))?.nextEligibleAt||0,batch?tx.get(legacySlotKey(owner))?.nextEligibleAt||0:0)||null);
   }
-  return Object.freeze({saveSettings,readSettings,runTick,status,history,unconfirmedToday,nextEligible,withProfile:next=>createService(core,next)});
+  return Object.freeze({saveSettings,readSettings,runTick,status,history,unconfirmedToday,nextEligible,withProfile:(next,schedule=core)=>createService(schedule,next)});
 });
