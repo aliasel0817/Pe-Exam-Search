@@ -16054,14 +16054,14 @@ if (typeof M4_REFERENCE_DEV_ENABLED !== 'undefined' && M4_REFERENCE_DEV_ENABLED)
     });
   }
   function loadAssets(){
-    if(!assets)assets=loadScript('./notification/study-notification-core.js?v=stage8b-selected-plan-20261130','StudyNotificationCore')
+    if(!assets)assets=loadScript('./notification/study-notification-core.js?v=telegram-batch-20261202','StudyNotificationCore')
       .then(()=>loadScript('./notification/study-notification-panel.js?v=telegram-only-20261201','StudyNotificationPanel'))
       .then(()=>loadScript('./notification/study-notification-client.js?v=telegram-only-20261201','StudyNotificationClient'))
       .catch(error=>{assets=null;throw error;});
     return assets;
   }
   function loadIntegrated(){
-    if(!integratedAssets)integratedAssets=loadAssets().then(()=>loadScript('./notification/telegram/study-notification-integrated-ui.js?v=telegram-only-20261201','StudyNotificationIntegratedUI')).catch(e=>{integratedAssets=null;throw e;});
+    if(!integratedAssets)integratedAssets=loadAssets().then(()=>loadScript('./notification/telegram/study-notification-integrated-ui.js?v=telegram-batch-20261202','StudyNotificationIntegratedUI')).catch(e=>{integratedAssets=null;throw e;});
     return integratedAssets;
   }
   const allowed=()=>location.origin==='https://aliasel0817.github.io'&&location.pathname==='/Pe-Exam-Search/study-note/study-note.html'&&getApiUrl()===normalizeApiUrl(DEFAULT_API_URL)&&navigator.onLine;

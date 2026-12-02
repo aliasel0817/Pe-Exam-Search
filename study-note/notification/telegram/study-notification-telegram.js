@@ -165,7 +165,7 @@ function splitSimpleKoreanFeatureNamesForDisplay(value) {
   return {chat_id:binding.chatId,text:message,link_preview_options:{is_disabled:true},allow_paid_broadcast:false,
     reply_markup:{inline_keyboard:[[{text:'토픽 상세 확인',url:LINK+'?topicId='+encodeURIComponent(topicId)}]]}};
  }
- function createTransport(config,deps){
+ function createTransport(config,deps,scheduleCore=core){
   must(config&&validateBinding(config.binding,config.token)&&typeof config.ownerId==='string'&&config.ownerId.length>0,'telegram binding required');
   const daily=config.dailyBudget,monthly=config.monthlyBudget;
   must(Number.isSafeInteger(daily)&&daily>=1&&daily<=600&&Number.isSafeInteger(monthly)&&monthly>=daily&&monthly<=18600,'invalid local free budget');
@@ -181,7 +181,7 @@ function splitSimpleKoreanFeatureNamesForDisplay(value) {
    }
    return {version:1,date,month,daily:old?.date===date?old.daily:0,monthly:old?.month===month?old.monthly:0,lastAt:old?.lastAt||0,cooldownUntil:old?.cooldownUntil||0,blocked:old?.blocked===true};
   }
-  function eligible(target,n,s){return target===config.ownerId&&deps.approved(target)===true&&core.slotAt(n,core.DEFAULTS.intervalMinutes).inWindow&&!s.blocked&&n>=s.cooldownUntil&&s.daily<daily&&s.monthly<monthly;}
+  function eligible(target,n,s){return target===config.ownerId&&deps.approved(target)===true&&scheduleCore.slotAt(n,scheduleCore.DEFAULTS.intervalMinutes).inWindow&&!s.blocked&&n>=s.cooldownUntil&&s.daily<daily&&s.monthly<monthly;}
   function ready(target){const n=clock();return eligible(target,n,state(n));}
   function sendSelf(target,message,deadline,guard,topicId,finalOnly=false){
    must(Number.isSafeInteger(deadline)&&typeof guard==='function','send guard required');
@@ -211,7 +211,7 @@ function splitSimpleKoreanFeatureNamesForDisplay(value) {
    return {httpStatus:status,body:body?.ok===false&&body.error_code===status?{ok:false,error_code:status}:null};
   }
   function eligibleAfterDebit(target,deadline,guard){
-   const readyNow=()=>{if(target!==config.ownerId||deps.approved(target)!==true)return false;const at=clock();return at<deadline&&core.slotAt(at,core.DEFAULTS.intervalMinutes).inWindow;};
+   const readyNow=()=>{if(target!==config.ownerId||deps.approved(target)!==true)return false;const at=clock();return at<deadline&&scheduleCore.slotAt(at,scheduleCore.DEFAULTS.intervalMinutes).inWindow;};
    // The source/eligibility guard may perform slow Sheets reads. Recheck the
    // hard time boundary and release flags AFTER it, immediately before I/O.
    return readyNow()&&guard()===true&&readyNow();

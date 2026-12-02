@@ -4,17 +4,18 @@
   const api=factory();
   if(typeof module==='object'&&module.exports) module.exports=api;
   else root.StudyNotificationCore=api;
-})(typeof globalThis!=='undefined'?globalThis:this,function(){
+})(typeof globalThis!=='undefined'?globalThis:this,function makeCore(schedule){
+  const telegramBatch=schedule==='telegram-batch';
   'use strict';
   const FIELDS=Object.freeze([
     ['concept','개념'],['background','등장배경'],['necessity','필요성'],
     ['features','특징'],['technicalComponents','기술요소/구성요소'],
     ['keywords','키워드'],['mnemonic','암기법'],['relatedTopics','관련토픽']
   ].map(Object.freeze));
-  const START=480, END=1080, INTERVALS=Object.freeze([1,3,5,10,15,30,60]);
+  const START=480, END=telegramBatch?1200:1080, INTERVALS=Object.freeze([1,3,5,10,15,30,60]);
   const PLAN=/^[A-Za-z0-9][A-Za-z0-9_.-]{1,79}$/, TOPIC=/^T\d{4}$/, HASH=/^[a-f0-9]{64}$/i;
-  const DEFAULTS=Object.freeze({enabled:false,intervalMinutes:5,selectionOrder:'schedule',
-    fields:Object.freeze(['concept','keywords']),maxTopicsPerSlot:2,maxMessagesPerSlot:20});
+  const DEFAULTS=Object.freeze({enabled:false,intervalMinutes:telegramBatch?30:5,selectionOrder:'schedule',
+    fields:Object.freeze(['concept','keywords']),maxTopicsPerSlot:telegramBatch?12:2,maxMessagesPerSlot:20});
   function requireValue(ok,message){if(!ok)throw new Error(message);}
   function isDate(value){
     if(typeof value!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(value))return false;
@@ -35,6 +36,12 @@
     return {enabled:raw.enabled,planId:raw.planId,intervalMinutes:raw.intervalMinutes,
       selectionOrder:raw.selectionOrder,fields:FIELDS.map(f=>f[0]).filter(k=>raw.fields.includes(k)),
       maxTopicsPerSlot:raw.maxTopicsPerSlot,maxMessagesPerSlot:raw.maxMessagesPerSlot};
+  }
+  // Read the previously approved Telegram schedule without rewriting its journal.
+  // The old client can still pause or save using the old fixed policy.
+  function operatingSettings(raw){
+    const s=cleanSettings(raw);
+    return telegramBatch&&s.intervalMinutes===5&&s.maxTopicsPerSlot===2?{...s,intervalMinutes:30,maxTopicsPerSlot:12}:s;
   }
   function kst(now){
     const instant=now instanceof Date?now.getTime():now;
@@ -178,6 +185,6 @@
     if(integer(httpStatus,400,499)&&body&&Number.isInteger(body.code)&&body.code<0)return 'rejected';
     return 'unknown';
   }
-  return Object.freeze({FIELDS,DEFAULTS,START,END,INTERVALS,WINDOW_LABEL,windowBounds,isOperatingSchedule,cleanSettings,kst,slotAt,dailyKey,roundKey,
+  return Object.freeze({FIELDS,DEFAULTS,START,END,INTERVALS,WINDOW_LABEL,windowBounds,isOperatingSchedule,cleanSettings,operatingSettings,telegramBatch,telegramSchedule:()=>makeCore('telegram-batch'),kst,slotAt,dailyKey,roundKey,
     proposeSlot,buildBody,splitBody,prepareTopic,classifyKakaoOutcome});
 });

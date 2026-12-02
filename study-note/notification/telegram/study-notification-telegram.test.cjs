@@ -17,13 +17,14 @@ const accepted=(n=1,chat=987654321)=>({httpStatus:200,body:{ok:true,result:{mess
 const rejected=n=>({httpStatus:n,body:{ok:false,error_code:n,parameters:{retry_after:120}}});
 function fixture(over={}){
  const store=memory(),calls=[];let now=start,approved=true,state=null,reply=accepted();
+ const schedule=over.batch?core.telegramSchedule():core;
  const transport=tg.createTransport({token,binding,ownerId:owner,dailyBudget:over.dailyBudget??600,monthlyBudget:18600},{
   now:()=>now,approved:()=>approved,assertLocked:store.isLocked,readState:()=>state&&copy(state),writeState:s=>{state=copy(s);},
   sleep:ms=>{now+=ms;},request:(method,payload)=>{calls.push({method,payload:copy(payload),at:now,budget:state.daily});if(reply instanceof Error)throw reply;return copy(reply);}
- });
- const service=legacy.withProfile(tg.profile);
+ },schedule);
+ const service=legacy.withProfile(tg.profile,schedule);
  service.saveSettings(store,owner,0,settings);
- const deps={now:()=>now,ready:transport.ready,loadVerifiedPlan:()=>plan,isPlanCurrent:()=>true,loadTopic:(_o,id)=>topics.get(id),isTopicEligible:(_o,id)=>topics.has(id),sendSelf:transport.sendSelf,scheduleAllowed:core.isOperatingSchedule};
+ const deps={now:()=>now,ready:transport.ready,loadVerifiedPlan:()=>plan,isPlanCurrent:()=>true,loadTopic:(_o,id)=>topics.get(id),isTopicEligible:(_o,id)=>topics.has(id),sendSelf:transport.sendSelf,scheduleAllowed:schedule.isOperatingSchedule};
  return {store,calls,transport,service,deps,setNow:v=>{now=v;},setApproved:v=>{approved=v;},setReply:v=>{reply=v;},state:()=>state,run:()=>service.runTick(store,owner,deps)};
 }
 test('original Kakao remains default 200-character profile',()=>{
@@ -348,6 +349,78 @@ test('204-topic day with timer jitter and simulated slow source/storage complete
  console.log('SYNTHETIC_204_DAY maxMs='+maxMs+' meanMs='+Math.round(totalMs/102));
 });
 
+// Batch-specific acceptance, without network or production data.
+function batchTick(f,at,delay=0){f.setNow(at+delay);f.deps.invocationStartedAt=at;f.deps.executionDeadline=at+150000;f.deps.finalNetworkGuard=true;return f.run();}
+test('batch policy isolated and old settings adapted without journal rewrite',()=>{
+ const b=core.telegramSchedule();assert.equal(core.END,1080);assert.equal(b.END,1200);
+ assert.equal(core.DEFAULTS.intervalMinutes,5);assert.equal(b.DEFAULTS.intervalMinutes,30);
+ assert.equal(b.DEFAULTS.maxTopicsPerSlot,12);assert.equal(b.operatingSettings(settings).maxTopicsPerSlot,12);
+ const f=fixture({batch:true});assert.equal(f.service.readSettings(f.store,owner).settings.intervalMinutes,5);
+ assert.equal(batchTick(f,start).confirmedParts,3);assert.equal(f.service.readSettings(f.store,owner).settings.intervalMinutes,5);
+ assert.equal(batchTick(f,start+300000).reason,'rate-held');
+ assert.equal(batchTick(f,start+1800000).reason,'nothing-to-send');
+});
+test('batch migration preserves legacy slot and delivered topic at non-30-minute slot',()=>{
+ const f=fixture({batch:true}),old=legacy.withProfile(tg.profile);
+ const t=start+17*60000;f.setNow(t);f.deps.executionDeadline=t+30000;
+ assert.equal(old.runTick(f.store,owner,{...f.deps,scheduleAllowed:core.isOperatingSchedule}).confirmedParts,2);
+ const legacySlot=[...f.store.state].find(([k])=>k.startsWith('slot|'));
+ assert.equal(batchTick(f,t+60000).reason,'rate-held');
+ assert.equal(batchTick(f,start+1800000).confirmedParts,1);
+ assert.deepEqual(f.store.state.get(legacySlot[0]),legacySlot[1]);
+ assert.equal(old.status(f.store,owner,date).confirmed,3);assert.equal(f.calls.length,3);
+});
+test('batch 20:00 cutoff and deadline after slow initial reads',()=>{
+ const f=fixture({batch:true}),t=Date.parse(date+'T19:30:00+09:00');
+ assert.equal(batchTick(f,t,79000).confirmedParts,3);
+ const g=fixture({batch:true}),last=Date.parse(date+'T19:59:59+09:00');
+ g.deps.isTopicEligible=()=>{g.setNow(last+1500);return true;};
+ const r=batchTick(g,last);assert.equal(r.attempted,0);assert.equal(g.calls.length,0);
+ assert.equal(batchTick(g,last+1500).reason,'outside-window');
+});
+test('only explicit 429 may safely retry; uncertain and permanent rejection held',()=>{
+ const f=fixture({batch:true});f.setReply(rejected(429));const r=batchTick(f,start);
+ assert.equal(r.attempted,1);assert.equal(r.deferredReason,'telegram-rate-limited');assert.equal(f.service.status(f.store,owner,date).pending,3);
+ f.setReply(accepted());assert.equal(batchTick(f,start+1800000).confirmedParts,3);
+ assert.equal(f.calls.length,4);assert.equal(f.service.status(f.store,owner,date).confirmed,3);
+ const g=fixture({batch:true});g.setReply(rejected(429));
+ for(let i=0;i<3;i++)batchTick(g,start+i*1800000);
+ assert.equal(g.service.status(g.store,owner,date).rejected,1);
+ g.setReply(accepted());assert.equal(batchTick(g,start+3*1800000).confirmedParts,2);
+ const h=fixture({batch:true});h.setReply(new Error('timeout'));batchTick(h,start);
+ h.setReply(accepted());assert.equal(batchTick(h,start+1800000).confirmedParts,2);
+ assert.equal(h.service.status(h.store,owner,date).unknown,1);assert.equal(h.calls.length,3);
+});
+test('204 topics with 30-minute slots, 12-topic cap and batched source/journal commits',()=>{
+ const f=fixture({batch:true}),ids=Array.from({length:204},(_,i)=>'T'+String(i+1).padStart(4,'0'));
+ const p={...plan,days:[{date,round:1,ids}]};const delay=ms=>f.setNow(f.deps.now()+ms);
+ let batches=0,checks=0;
+ f.deps.loadVerifiedPlan=()=>{delay(8000);return p;};
+ f.deps.isPlanCurrent=()=>{delay(900);return true;};
+ f.deps.loadTopics=(_o,ids)=>{batches++;delay(5000);return new Map(ids.map(id=>[id,{...topics.get('T0001'),topicId:id,topicName:'Synthetic '+id}]));};
+ f.deps.isTopicEligible=(_o,id)=>{checks++;delay(1100);return ids.includes(id);};
+ const send=f.deps.sendSelf;f.deps.sendSelf=(...a)=>{delay(400);const r=send(...a);delay(1800);return r;};
+ const ex=f.store.exclusive.bind(f.store);f.store.exclusive=fn=>ex(tx=>fn({...tx,commit(changes){delay(1100);tx.commit(changes);}}));
+ let maxMs=0,totalMs=0;
+ for(let i=0;i<17;i++){const at=start+i*1800000+10000;const r=batchTick(f,at,10000);
+  assert.equal(r.confirmedParts,12,'slot '+i+' '+JSON.stringify(r));assert.equal(r.reserved,12);
+  const elapsed=f.deps.now()-at;maxMs=Math.max(maxMs,elapsed);totalMs+=elapsed;assert(elapsed<150000);
+ }
+ assert.equal(batches,17);assert.equal(checks,204);assert.equal(f.calls.length,204);
+ assert.equal(new Set(f.calls.map(c=>c.payload.reply_markup.inline_keyboard[0][0].url)).size,204);
+ assert.equal(f.service.status(f.store,owner,date).confirmed,204);
+ console.log('SYNTHETIC_BATCH_204 maxMs='+maxMs+' totalMs='+totalMs);
+});
+test('batch continuation and new reservations share the 12-topic cap',()=>{
+ const f=fixture({batch:true}),ids=Array.from({length:30},(_,i)=>'T'+String(i+1).padStart(4,'0'));
+ f.deps.loadVerifiedPlan=()=>({...plan,days:[{date,round:1,ids}]});
+ f.deps.loadTopics=(_o,ids)=>new Map(ids.map(id=>[id,{...topics.get('T0001'),topicId:id,topicName:id}]));
+ f.deps.isTopicEligible=(_o,id)=>ids.includes(id);f.setReply(new Error('uncertain'));
+ assert.equal(batchTick(f,start).attempted,1);assert.equal(f.service.status(f.store,owner,date).pending,11);
+ f.setReply(accepted());const r=batchTick(f,start+1800000);
+ assert.equal(r.confirmedParts,12);assert.equal(r.reserved,1);assert.equal(f.service.status(f.store,owner,date).confirmed,12);
+ assert.equal(f.service.status(f.store,owner,date).unknown,1);
+});
 test('separate service histories and default profile',()=>{
  const f=fixture();f.run();const kakao=memory();legacy.saveSettings(kakao,owner,0,settings);
  assert.equal(legacy.status(kakao,owner,date).reserved,0);assert.equal(f.service.status(f.store,owner,date).confirmed,2);

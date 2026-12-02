@@ -83,6 +83,7 @@ async function checkOverflow(page,selector){const r=await page.$eval(selector,e=
    await page.evaluate(()=>{window.__migrationQa.active=true;});
    await page.click('#studyTelegramOpenBtn');await status(page,tg,'텔레그램 계정: 미연동');
    await checkOverflow(page,tg+' .pe-notification-panel');
+   await status(page,tg,'08:00~20:00');await status(page,tg,'30분마다 신규 토픽 최대 12개');
    assert.equal(await page.$$eval(tg+' fieldset input[type="checkbox"]',a=>a.length),8);
    const auto=tg+' input[type="checkbox"]:not(fieldset input)';
    assert.equal(await page.$eval(auto,e=>e.disabled),true);
@@ -91,7 +92,8 @@ async function checkOverflow(page,selector){const r=await page.$eval(selector,e=
    assert(!((await page.$eval(tg,e=>e.textContent)).includes('/start '+'a'.repeat(32))));
    await click(page,tg,'메시지 미리보기');await status(page,tg,'가'.repeat(300));
    await page.click(tg+' input[value="necessity"]');await click(page,tg,'설정 저장');await status(page,tg,'설정 저장 확인 완료');
-   assert.ok((await calls()).filter(c=>c.action==='telegramSave').at(-1).data.settings.fields.includes('necessity'));
+   const saved=(await calls()).filter(c=>c.action==='telegramSave').at(-1).data.settings;
+   assert.ok(saved.fields.includes('necessity'));assert.equal(saved.intervalMinutes,30);assert.equal(saved.maxTopicsPerSlot,12);
    await page.evaluate(()=>window.__migrationQa.confirm=false);
    let n=(await calls()).filter(c=>c.action==='telegramTest').length;
    await click(page,tg,'테스트 발송');assert.equal((await calls()).filter(c=>c.action==='telegramTest').length,n);
@@ -108,7 +110,7 @@ async function checkOverflow(page,selector){const r=await page.$eval(selector,e=
    await page.click('#studyNotificationOpenBtn');try{await status(page,kakao,'카카오 계정: 연결됨');}catch(e){console.error('QA_KAKAO_DIAG',JSON.stringify({errors,info:await page.evaluate(()=>({entry:document.getElementById('studyNotificationEntryStatus')?.textContent,button:document.getElementById('studyNotificationOpenBtn')?.outerHTML,hidden:document.getElementById('studyNotificationPanelHost')?.hidden,body:document.getElementById('studyNotificationPanelHost')?.textContent?.slice(-800),calls:window.__migrationQa.calls.slice(-5),active:window.__migrationQa.active,origin:location.origin,apiMatches:getApiUrl()===normalizeApiUrl(DEFAULT_API_URL)}))}));throw e;}
    assert.equal(await page.$eval(kakao+' input[type="checkbox"]:not(fieldset input)',e=>e.disabled),true);
    assert.equal(await page.$$eval(kakao+' fieldset input[type="checkbox"]',a=>a.length),8);
-   await status(page,kakao,'카카오톡 발송 잠정 중단');
+   await status(page,kakao,'카카오톡 발송 잠정 중단');await status(page,kakao,'08:00~18:00');await status(page,kakao,'5분마다 신규 토픽 최대 2개');
    assert.equal(await (await button(page,kakao,'테스트 발송')).evaluate(e=>e.disabled),true);
    await page.$eval(kakao+' details',e=>e.open=true);await click(page,kakao,'이력 조회');await status(page,kakao,'Synthetic historical Kakao');
    assert((await calls()).every(c=>!['notificationTest','notificationSave'].includes(c.action)&&!c.action.toLowerCase().includes('manual')));

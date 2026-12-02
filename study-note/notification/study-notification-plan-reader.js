@@ -149,7 +149,28 @@
   // cross-invocation cache and no changes to source content or schema checks.
   function loadTopicExact(_owner,id){return topicValue(exactTopicRow(id,TOPIC_HEADERS.length));}
   function isTopicEligible(_owner,id){return exactTopicRow(id,21)!==null;}
-  return {loadVerifiedPlan,isPlanCurrent:isCurrent,loadTopic,loadTopicExact,isTopicEligible,inspectExactPlans,listVerifiedPlans};
+  // One ID-column scan and coalesced row reads for the Telegram batch.
+  // Read only the selected rows (nearby small gaps may be coalesced).
+  // Duplicate, excluded, moved or missing IDs fail closed. Final send guards
+  // still perform a fresh exact-ID eligibility check on every message.
+  function loadTopicsExact(_owner,ids){
+   must(Array.isArray(ids)&&ids.length<=20&&ids.every(tid)&&new Set(ids).size===ids.length,'invalid topic batch');
+   const out=new Map(),wanted=new Set(ids);if(!ids.length)return out;
+   const sh=ss.getSheetByName('암기장');
+   must(sh&&JSON.stringify(sh.getRange(1,1,1,TOPIC_HEADERS.length).getValues()[0])===JSON.stringify(TOPIC_HEADERS),'source schema mismatch');
+   const n=sh.getLastRow();if(n<2)return out;must(n<=20001,'source capacity exceeded');
+   const positions=new Map(),duplicates=new Set();
+   sh.getRange(2,1,n-1,1).getValues().forEach((r,i)=>{const id=r[0];if(wanted.has(id)){if(positions.has(id))duplicates.add(id);else positions.set(id,i+2);}});
+   const rows=[...positions].filter(([id])=>!duplicates.has(id)).sort((a,b)=>a[1]-b[1]);
+   for(let i=0;i<rows.length;){
+    const first=rows[i][1];let j=i+1;while(j<rows.length&&rows[j][1]-first<32&&rows[j][1]-rows[j-1][1]<=4)j++;
+    const values=sh.getRange(first,1,rows[j-1][1]-first+1,TOPIC_HEADERS.length).getValues();
+    for(let k=i;k<j;k++){const [id,row]=rows[k],value=values[row-first];if(value?.[0]===id){const topic=topicValue(value);if(topic)out.set(id,topic);}}
+    i=j;
+   }
+   return out;
+  }
+  return {loadVerifiedPlan,isPlanCurrent:isCurrent,loadTopic,loadTopicExact,loadTopicsExact,isTopicEligible,inspectExactPlans,listVerifiedPlans};
  }
  return Object.freeze({metadata,verifySnapshot,createGasReader});
 });

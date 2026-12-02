@@ -45,7 +45,7 @@ var StudyNotificationTelegramGas=(function(){
   p.deleteProperty(PAIR);p.deleteProperty(CODE);
   return {ok:true,connected:true,sendingEnabled:false};
  }
- function create(p,owner,assertLocked,approved){
+ function create(p,owner,assertLocked,approved,scheduleCore){
   const t=token(p),b=binding(p,t);
   must(b,'telegram destination not bound');
   const transport=StudyNotificationTelegram.createTransport({token:t,binding:b,ownerId:owner,dailyBudget:Number(p.getProperty('PE_TELEGRAM_DAILY_BUDGET')),monthlyBudget:Number(p.getProperty('PE_TELEGRAM_MONTHLY_BUDGET'))},{
@@ -53,7 +53,7 @@ var StudyNotificationTelegramGas=(function(){
    approved:id=>approved(id)===true&&p.getProperty(TOKEN)===t&&p.getProperty(BINDING)===JSON.stringify(b),
    readState:()=>read(p,BUDGET),writeState:s=>write(p,BUDGET,s),
    request:(method,body)=>request(t,method,body),sleep:ms=>Utilities.sleep(ms)
-  });
+  },scheduleCore);
   return transport;
  }
  return Object.freeze({flagsOff,beginPairing,finishPairing,connected:p=>{try{return !!binding(p,token(p));}catch(_){return false;}},create});

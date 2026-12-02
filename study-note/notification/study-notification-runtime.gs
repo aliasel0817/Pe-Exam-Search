@@ -5,7 +5,9 @@ var StudyNotificationRuntime=(function(){
  'use strict';
  const KEY='PE_NOTIFICATION_RUNTIME_LEDGER_V1',DAY=86400000,RESERVE=362000,LIMIT=3600000,SOFT=30000;
  const must=(ok,msg)=>{if(!ok)throw Error(msg);};
- function create(p,now,withLock){
+ const POLL_KEY='PE_TELEGRAM_BATCH_ADMISSION_V1',BATCH_INTERVAL=1800000,BATCH_SOFT=150000;
+ function create(p,now,withLock,options={}){
+  const batch=options.telegramBatch===true;
   function load(at){
    const raw=p.getProperty(KEY),rows=raw?JSON.parse(raw):[];
    must(Number.isSafeInteger(at)&&at>0&&Array.isArray(rows)&&rows.length<=200,'runtime ledger invalid');
@@ -22,10 +24,23 @@ var StudyNotificationRuntime=(function(){
    p.setProperty(KEY,raw);must(p.getProperty(KEY)===raw,'runtime ledger persistence failure');
   }
   function reserve(){return withLock(()=>{
-   const at=now(),rows=load(at),last=rows[rows.length-1];
+   const at=now();
+   // Existing five-minute trigger is a lightweight wake-up. Admit at most
+   // one heavy invocation in each 30-minute wall-clock slot. No sheet I/O
+   // and no runtime reservation for the other wake-ups.
+   if(batch){
+    const raw=p.getProperty(POLL_KEY);
+    if(raw!==null){const prev=Number(raw);must(Number.isSafeInteger(prev)&&prev>0&&prev<=at&&String(prev)===raw,'invalid batch admission');
+     const next=Math.max((Math.floor(prev/BATCH_INTERVAL)+1)*BATCH_INTERVAL,prev+BATCH_INTERVAL-30000);
+     if(at<next)return {ok:false,reason:'batch-slot-held',nextEligibleAt:next};}
+   }
+   const rows=load(at),last=rows[rows.length-1];
    if(last&&(last[0]===at||(!last[2]&&at-last[0]<RESERVE)))return {ok:false,reason:'runtime-busy'};
-   if(rows.reduce((n,r)=>n+r[1],0)+RESERVE>LIMIT||rows.length>=200)return {ok:false,reason:'runtime-budget-held'};
-   rows.push([at,RESERVE,0]);save(rows);return {ok:true,at,deadline:at+SOFT};
+   const usedMs=rows.reduce((n,r)=>n+r[1],0);
+   if(usedMs+RESERVE>LIMIT||rows.length>=200)return {ok:false,reason:'runtime-budget-held',...(batch?{usedMs,remainingMs:Math.max(0,LIMIT-usedMs),nextBudgetAt:rows.length?rows[0][0]+Math.max(RESERVE,rows[0][1])+DAY+1:null}:{})};
+   rows.push([at,RESERVE,0]);save(rows);
+   if(batch){p.setProperty(POLL_KEY,String(at));must(p.getProperty(POLL_KEY)===String(at),'batch admission persistence failure');}
+   return {ok:true,at,deadline:at+(batch?BATCH_SOFT:SOFT)};
   });}
   function finish(ticket){return withLock(()=>{
    const at=now(),rows=load(at),r=rows.find(x=>x[0]===ticket?.at);
@@ -36,11 +51,11 @@ var StudyNotificationRuntime=(function(){
   });}
   return Object.freeze({reserve,finish});
  }
- function gas(p){
+ function gas(p,options){
   return create(p,()=>Date.now(),fn=>{
    const lock=LockService.getScriptLock();must(lock.tryLock(1000),'runtime lock busy');
    try{return fn();}finally{lock.releaseLock();}
-  });
+  },options);
  }
  return Object.freeze({create,gas,LIMIT,RESERVE,SOFT,DAY});
 })();
