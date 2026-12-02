@@ -15962,7 +15962,8 @@ if (typeof M6_DEV_ENABLED !== 'undefined' && M6_DEV_ENABLED) {
   document.body.appendChild(privateM6Script);
 }
 </script>
-<script src="./tts/natural-tts.js?v=e7338b33"></script>
+<!-- Legacy cloud TTS is preserved in tts/natural-tts.js; not loaded by production. -->
+<script src="./tts/free-local/controller.js?v=20261202-2"></script>
 <script src="./learning-sync-v2.js?v=20261127-favorite-priority"></script>
 <script src="./study-planner-sync.js?v=20261130-auto-share-v1"></script>
 <script src="./study-planner.js?v=20261130-auto-share-v1"></script>
