@@ -98,6 +98,11 @@ function splitSimpleKoreanFeatureNamesForDisplay(value) {
   const name=typeof topic.domainName==='string'?topic.domainName.trim():'';
   return code&&name&&code!==name?code+' ('+name+')':name||code||'도메인 미등록';
  }
+ function categoryLabel(topic){
+  const code=typeof topic.categoryCode==='string'?topic.categoryCode.trim():'';
+  const name=typeof topic.categoryName==='string'?topic.categoryName.trim():'';
+  return code&&name&&code!==name?code+' ('+name+')':name||code||'미등록';
+ }
  function prepareTopic(topic,settings){
   const s=core.cleanSettings(settings);
   // Validate the original fields before display-only conversion.
@@ -109,7 +114,10 @@ function splitSimpleKoreanFeatureNamesForDisplay(value) {
   // ample room for message data and keep every part's header unambiguous.
   const inline=domain.length<=180&&!/[\r\n]/.test(domain);
   if(!inline)body='도메인: '+domain+'\n'+body;
-  const suffix=' · '+(inline?domain:'도메인: 본문 참조'),chunks=[];
+  const category=categoryLabel(topic);
+  const categoryInline=category.length<=180&&!/[\r\n]/.test(category);
+  if(!categoryInline)body='대분류: '+category+'\n'+body;
+  const suffix=' · '+(inline?domain:'도메인: 본문 참조')+' · 대분류: '+(categoryInline?category:'본문 참조'),chunks=[];
   // Conservative UTF-16 bound; never split surrogate pairs or remove original text.
   const digits=String(body.length).length;
   const header=(part,total)=> '['+topic.topicId+' '+part+'/'+total+']'+suffix+'\n';
