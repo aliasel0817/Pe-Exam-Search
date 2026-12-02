@@ -77,8 +77,10 @@ const server=http.createServer((req,res)=>{
   const spoken=await p.evaluate(()=>window.__spoken);
   assert.ok(spoken.every(v=>v.voice==='Local Korean'));
   assert.equal(spoken.filter(v=>v.text==='쿠버네티스').length,2);
-  assert.equal(spoken.filter(v=>v.text!=='쿠버네티스').map(v=>v.text).join(''),topics[0].concept.repeat(2));
-  console.log('PASS default/local-only, long content preserved, repeat 2x',spoken.length);
+  assert.equal(spoken.filter(v=>v.text!=='쿠버네티스'&&v.text!=='개념').map(v=>v.text).join(''),topics[0].concept.repeat(2));
+  assert.equal(spoken.filter(v=>v.text==='개념').length,2);
+  assert.equal(spoken[1].text,'개념');
+  console.log('PASS default/local-only, concept heading, long content preserved, repeat 2x',spoken.length);
   await p.locator('#ttsToggleBtn').click();
   await p.waitForTimeout(20);
   await p.evaluate(()=>showTopicById('TQA2',{scrollList:false}));
@@ -90,6 +92,29 @@ const server=http.createServer((req,res)=>{
   assert.equal(await p.evaluate(()=>window.__spoken.length),0);
   console.log('PASS remote-only voices refused');
   await p.evaluate(()=>{window.__testRemote=false;});
+
+
+  // All eight selectable headings in order; preserve existing selections and
+  // skip empty fields rather than announcing a label without content.
+  const allFieldTopic={...fixture('TQA4','항목명 검수'),concept:'개념 본문',background:'배경 본문',necessity:'필요성 본문',features:'특징 본문',technicalComponents:'구성 본문',keywords:'키워드 본문',mnemonic:'암기 본문',relatedTopics:'관련 본문'};
+  await p.evaluate(t=>{allTopics.push(t);filteredTopics=allTopics;showTopicById(t.topicId,{scrollList:false});},allFieldTopic);
+  await p.locator('#freeTtsOptionsBtn').click();
+  assert.equal(await p.locator('#freeTtsPanel .tts-field-grid input[type=checkbox]').count(),8);
+  assert.equal(await p.locator('#freeTtsField-mnemonic').isChecked(),false);
+  assert.equal(await p.locator('#freeTtsField-related').isChecked(),false);
+  await p.locator('#freeTtsAll').click();
+  await p.locator('#freeTtsSmartPauses').uncheck();
+  await p.locator('#freeTtsClose').click();
+  if(await p.locator('#ttsRepeatBtn').getAttribute('aria-pressed')==='true')await p.locator('#ttsRepeatBtn').click();
+  await p.evaluate(()=>{window.__spoken=[];});
+  await p.locator('#ttsToggleBtn').click();
+  await p.waitForFunction(()=>document.querySelector('#ttsStatus').textContent.includes('읽기 완료'));
+  assert.deepEqual(await p.evaluate(()=>window.__spoken.map(x=>x.text)),['항목명 검수','개념','개념 본문','등장배경','배경 본문','필요성','필요성 본문','특징','특징 본문','기술요소/구성요소','구성 본문','키워드','키워드 본문','암기법','암기 본문','관련토픽','관련 본문']);
+  await p.locator('#freeTtsOptionsBtn').click();
+  await p.locator('#freeTtsPauseReset').click();
+  await p.locator('#freeTtsNone').click();
+  await p.locator('#freeTtsClose').click();
+  console.log('ALL_EIGHT_FIELD_HEADINGS_PASS');
 
   // Real browser scheduling, controlled local SpeechSynthesis events. The
   // exact user example is read as separate, unmodified original segments.
@@ -109,10 +134,11 @@ const server=http.createServer((req,res)=>{
   await p.locator('#ttsToggleBtn').click();
   await p.waitForFunction(()=>document.querySelector('#ttsStatus').textContent.includes('읽기 완료'));
   const timed=await p.evaluate(()=>({spoken:window.__spoken,pauses:window.__pauses}));
-  assert.equal(timed.spoken.length,5);
+  assert.equal(timed.spoken.length,6);
+  assert.equal(timed.spoken[1].text,'기술요소/구성요소');
   assert.equal(timed.spoken[0].text,topics[2].topicName);
-  assert.equal(timed.spoken.slice(1).map(x=>x.text).join(''),topics[2].technicalComponents);
-  const expectedWaits=[1000,400,600,600];
+  assert.equal(timed.spoken.slice(2).map(x=>x.text).join(''),topics[2].technicalComponents);
+  const expectedWaits=[1000,400,400,600,600];
   assert.deepEqual(timed.pauses.map(x=>x.ms),expectedWaits);
   for(let j=0;j<expectedWaits.length;j++){
     assert.ok(timed.pauses[j].end-timed.pauses[j].start>=expectedWaits[j]-25);
@@ -129,7 +155,8 @@ const server=http.createServer((req,res)=>{
   await p.locator('#ttsToggleBtn').click();
   await p.waitForFunction(()=>document.querySelector('#ttsStatus').textContent.includes('읽기 완료'));
   assert.deepEqual(await p.evaluate(()=>window.__pauses),[]);
-  assert.equal(await p.evaluate(()=>window.__spoken.slice(1).map(x=>x.text).join('')),topics[2].technicalComponents);
+  assert.equal(await p.evaluate(()=>window.__spoken.slice(2).map(x=>x.text).join('')),topics[2].technicalComponents);
+  assert.equal(await p.evaluate(()=>window.__spoken[1].text),'기술요소/구성요소');
   console.log('SMART_PAUSE_DISABLED_PASS');
   await p.locator('#freeTtsOptionsBtn').click();
   await p.locator('#freeTtsPauseReset').click();
@@ -202,8 +229,9 @@ const server=http.createServer((req,res)=>{
   await p.waitForFunction(()=>/읽기 완료|무료 음성 오류/.test(document.querySelector('#ttsStatus').textContent),undefined,{timeout:240000});
   const aiTimed=await p.evaluate(()=>({status:document.querySelector('#ttsStatus').textContent,played:window.__aiPlayed,pauses:window.__pauses}));
   assert.ok(aiTimed.status.includes('읽기 완료')&&!aiTimed.status.includes('대체'),aiTimed.status);
-  assert.equal(aiTimed.played.length,5);
-  assert.equal(aiTimed.played.slice(1).map(x=>x.text).join(''),topics[2].technicalComponents);
+  assert.equal(aiTimed.played.length,6);
+  assert.equal(aiTimed.played[1].text,'기술요소/구성요소');
+  assert.equal(aiTimed.played.slice(2).map(x=>x.text).join(''),topics[2].technicalComponents);
   assert.deepEqual(aiTimed.pauses.map(x=>x.ms),expectedWaits);
   for(let j=0;j<expectedWaits.length;j++){
     assert.ok(aiTimed.pauses[j].end-aiTimed.pauses[j].start>=expectedWaits[j]-25);
