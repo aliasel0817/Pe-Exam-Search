@@ -118,3 +118,27 @@ test('compact and hierarchical authored lists preserve number-label pairs',()=>{
    assert.equal(marks(verify(raw)).length,0,raw);
  }
 });
+
+test('all eight study headings use the actual UI labels and retain exact source bodies',()=>{
+ const fs=require('node:fs'),path=require('node:path');
+ const {FIELDS,withFieldHeading}=require('./controller.js');
+ const html=fs.readFileSync(path.resolve(__dirname,'../../study-note.html'),'utf8');
+ assert.deepEqual(FIELDS.slice(1).map(f=>f[2]),['개념','등장배경','필요성','특징','기술요소/구성요소','키워드','암기법','관련토픽']);
+ assert.equal(new Set(FIELDS.map(f=>f[0])).size,9);
+ for(const field of FIELDS.slice(1)){
+   assert.ok(html.includes('<h3>'+field[2]+'</h3>'));
+   assert.ok(html.includes('id="'+field[3]+'"'));
+   const raw=' 1. 원문\n2. 데이터 (API 1.2)\n ';
+   const parts=verify(raw);
+   const snapshot=JSON.stringify(parts);
+   const result=withFieldHeading(field,parts,{});
+   assert.deepEqual(result[0],{text:field[2],kind:'fieldHeading',pauseAfter:400});
+   assert.equal(result.slice(1).map(x=>x.text).join(''),raw);
+   assert.equal(JSON.stringify(parts),snapshot);
+   assert.deepEqual(withFieldHeading(field,[],{}),[]);
+   assert.equal(withFieldHeading(field,parts,{smartPauses:false})[0].pauseAfter,0);
+   assert.equal(withFieldHeading(field,parts,{pauseItem:200})[0].pauseAfter,200);
+ }
+ const title=verify('3C 분석');
+ assert.equal(withFieldHeading(FIELDS[0],title,{}),title);
+});

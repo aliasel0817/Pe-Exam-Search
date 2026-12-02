@@ -217,15 +217,6 @@
     }
     return result;
   }
-  // The same pure planner is exercised by Node tests, without a DOM or network.
-  if(typeof module==='object'&&module.exports&&typeof document==='undefined'){
-    module.exports={buildSpeechPlan,pauseOptions,PAUSE_DEFAULTS,PAUSE_VALUES};return;
-  }
-  const BASE = new URL('./',document.currentScript.src);
-  const KEY = 'peStudyNote.freeLocalTts.options.v1';
-  const LEGACY = 'peStudyNote.aiTts.options.v1';
-  const MODEL_CACHE = 'pe-free-tts-supertonic3-aafc6e32416a594460b32413efc49d7fe4ce6d46';
-  const $ = id => document.getElementById(id);
   const FIELDS = [
     ['topic','topicName','토픽명','detailTitle'],
     ['concept','concept','개념','detailConcept'],
@@ -233,8 +224,25 @@
     ['necessity','necessity','필요성','detailNecessity'],
     ['features','features','특징','detailFeatures'],
     ['components','technicalComponents','기술요소/구성요소','detailTechnicalComponents'],
-    ['keywords','keywords','키워드','detailKeywords']
+    ['keywords','keywords','키워드','detailKeywords'],
+    ['mnemonic','mnemonic','암기법','detailMnemonic'],
+    ['related','relatedTopics','관련토픽','detailRelated']
   ];
+  // A heading is separate speech metadata; never modify a topic field.
+  function withFieldHeading(field,parts,options){
+    if(field[0]==='topic'||!parts.length)return parts;
+    const pauses=pauseOptions(options);
+    return [{text:field[2],kind:'fieldHeading',pauseAfter:pauses.smartPauses?Math.min(pauses.pauseItem,400):0},...parts];
+  }
+  // The same pure planner is exercised by Node tests, without a DOM or network.
+  if(typeof module==='object'&&module.exports&&typeof document==='undefined'){
+    module.exports={buildSpeechPlan,pauseOptions,PAUSE_DEFAULTS,PAUSE_VALUES,FIELDS,withFieldHeading};return;
+  }
+  const BASE = new URL('./',document.currentScript.src);
+  const KEY = 'peStudyNote.freeLocalTts.options.v1';
+  const LEGACY = 'peStudyNote.aiTts.options.v1';
+  const MODEL_CACHE = 'pe-free-tts-supertonic3-aafc6e32416a594460b32413efc49d7fe4ce6d46';
+  const $ = id => document.getElementById(id);
   const voiceIds = ['default', ...['M','F'].flatMap(g=>Array.from({length:5},(_,i)=>g+(i+1)))];
   function load() {
     let raw = {}, migrated = false;
@@ -302,7 +310,7 @@
         '<p class="tts-help">번호·목록·문단 사이에 무음 시간을 넣습니다. 학습 원문은 바꾸지 않습니다. 소제목은 목록 시간의 최대 0.4초, 반복 전환은 학습 항목 시간을 사용합니다.</p>'+
         '<button class="btn" id="freeTtsPauseReset" type="button">쉬어 읽기 기본값 복원</button>'+
         '<p class="tts-help">기본 음성은 기기에 설치된 로컬 음성만 사용합니다. Supertonic 3 최초 재생 시 약 400MB 모델과 실행 파일을 다운로드합니다. 모바일에서는 Wi-Fi 사용을 권장합니다. 합성은 기기에서 수행하며 기존 클라우드 음성 API를 호출하지 않습니다.</p>'+
-        '<div class="tts-field-title">읽기 항목 · 토픽명은 항상 읽습니다.</div><div class="tts-field-grid">'+
+        '<div class="tts-field-title">읽기 항목 · 선택한 항목명과 본문을 읽습니다. 토픽명은 항상 읽습니다.</div><div class="tts-field-grid">'+
         FIELDS.slice(1).map(([k,,label])=>'<label><input type="checkbox" id="freeTtsField-'+k+'"> '+label+'</label>').join('')+
         '</div><div class="tts-panel-actions"><button class="btn" type="button" id="freeTtsAll">전체 선택</button><button class="btn" type="button" id="freeTtsNone">전체 해제</button><button class="btn" type="button" id="freeTtsDefault">기본 음성</button><button class="btn" type="button" id="freeTtsDelete">AI 모델 삭제</button></div>'+
         '<p class="tts-help" id="freeTtsModelStatus" role="status" aria-live="polite"></p>'+
@@ -458,7 +466,7 @@
     }
     speechParts(topic,field,options){
       const source=String(topic[field[1]]??'');
-      if(!options.smartPauses)return chunks(source).map(text=>({text,kind:'none',pauseAfter:0}));
+      if(!options.smartPauses)return withFieldHeading(field,chunks(source).map(text=>({text,kind:'none',pauseAfter:0})),options);
       let displayItems=null;
       // Reuse only the existing display formatter's accepted outer lists,
       // and then verify exact source slices before adding any pause.
@@ -468,7 +476,7 @@
           if(!displayItems&&field[0]==='features'&&typeof window.splitSimpleKoreanFeatureNamesForDisplay==='function')displayItems=window.splitSimpleKoreanFeatureNamesForDisplay(source);
         }catch(_){}
       }
-      return buildSpeechPlan(source,options,displayItems).filter(part=>part.text.trim());
+      return withFieldHeading(field,buildSpeechPlan(source,options,displayItems).filter(part=>part.text.trim()),options);
     }
     async start(){
       const bridge=this.bridge(), current=bridge?.currentTopic();
