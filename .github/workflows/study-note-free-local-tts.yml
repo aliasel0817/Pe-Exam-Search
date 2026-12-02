@@ -19,5 +19,5 @@ jobs:
           node-version: '24'
       - run: node --check study-note/tts/free-local/controller.js
       - run: node --check study-note/tts/free-local/supertonic-worker.mjs
-      - run: node --test study-note/tts/free-local/free-local-tts.test.mjs
+      - run: node --test study-note/tts/free-local/free-local-tts.test.mjs study-note/tts/free-local/smart-pauses.test.cjs
       - run: node --test study-note/tests/test_technical_readability.cjs study-note/tests/test_planner_sync_service_worker_offline.cjs study-note/tests/test_reference_pdf_signed_backend.cjs study-note/tests/personal-note-basic.test.mjs

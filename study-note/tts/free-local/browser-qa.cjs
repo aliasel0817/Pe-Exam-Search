@@ -14,7 +14,7 @@ html=html.replace("window.addEventListener('DOMContentLoaded', init);","window.a
  .replace(/<script src="https:[^"]+"[^>]*><\/script>/g,'')
  .replace(/<script src="\.\/(?!tts\/free-local\/controller\.js)[^"]+"[^>]*><\/script>/g,'');
 const fixture=(topicId,topicName,concept='')=>({topicId,topicName,concept,studyTarget:'Y',domain:'MG',domainName:'QA',domainOrder:1,categoryCode:'MG-01',categoryName:'QA',topicOrder:1,importance:'A',background:'',necessity:'',features:'',technicalComponents:'',keywords:'',mnemonic:'',relatedTopics:'',status:'',sourceDomain:'',subnotePages:'',textbookPages:'',studyExclusionReason:'',notes:'',sourceLinkCount:0});
-const topics=[fixture('TQA1','쿠버네티스','컨테이너 API Server, etcd 테스트. '+'기술 요소를 보존한다. '.repeat(16)),fixture('TQA2','오케스트레이션')];
+const topics=[fixture('TQA1','쿠버네티스','컨테이너 API Server, etcd 테스트. '+'기술 요소를 보존한다. '.repeat(16)),fixture('TQA2','오케스트레이션'),{...fixture('TQA3','3C 분석'),technicalComponents:"**분석관점:**\n\n1. 고객 (Customer): 고객 니즈·시장규모·구매행동 분석\n2. 경쟁사 (Competitor): 경쟁사 전략·점유율·강약점 분석\n3. 자사 (Company): 자사 핵심역량·자원·성과 분석"}];
 const mime={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.mjs':'text/javascript; charset=utf-8','.wasm':'application/wasm','.json':'application/json','.onnx':'application/octet-stream'};
 let modelGets=0,runtimeGets=0;
 const server=http.createServer((req,res)=>{
@@ -54,7 +54,7 @@ const server=http.createServer((req,res)=>{
     const synth=new EventTarget();
     synth.getVoices=()=>window.__testRemote?[remote]:[v,remote];
     let timer=null;
-    synth.speak=u=>{window.__spoken.push({text:u.text,voice:u.voice?.name});timer=setTimeout(()=>u.onend?.(),70);};
+    synth.speak=u=>{const ev={text:u.text,voice:u.voice?.name,start:performance.now(),end:null};window.__spoken.push(ev);timer=setTimeout(()=>{ev.end=performance.now();u.onend?.();},70);};
     synth.cancel=()=>{clearTimeout(timer);window.__cancelled++;};
     Object.defineProperty(window,'speechSynthesis',{configurable:true,value:synth});
     Object.defineProperty(window,'SpeechSynthesisUtterance',{configurable:true,value:class{constructor(text){this.text=text;}}});
@@ -90,6 +90,67 @@ const server=http.createServer((req,res)=>{
   assert.equal(await p.evaluate(()=>window.__spoken.length),0);
   console.log('PASS remote-only voices refused');
   await p.evaluate(()=>{window.__testRemote=false;});
+
+  // Real browser scheduling, controlled local SpeechSynthesis events. The
+  // exact user example is read as separate, unmodified original segments.
+  await p.evaluate(()=>showTopicById('TQA3',{scrollList:false}));
+  await p.locator('#freeTtsOptionsBtn').click();
+  assert.equal(await p.locator('#freeTtsSmartPauses').isChecked(),true);
+  for(const [id,ms] of [['freeTtsPauseSentence',300],['freeTtsPauseItem',600],['freeTtsPauseParagraph',800],['freeTtsPauseField',1000]])assert.equal(await p.locator('#'+id).inputValue(),String(ms));
+  await p.locator('#freeTtsNone').click();
+  await p.locator('#freeTtsField-components').check();
+  await p.locator('#freeTtsClose').click();
+  if(await p.locator('#ttsRepeatBtn').getAttribute('aria-pressed')==='true')await p.locator('#ttsRepeatBtn').click();
+  await p.evaluate(()=>{
+    window.__spoken=[];window.__pauses=[];
+    const t=window.peStudyNoteTTS,original=t.wait.bind(t);
+    t.wait=async(ms,seq)=>{const event={ms,start:performance.now(),end:null};window.__pauses.push(event);try{await original(ms,seq);event.end=performance.now();}catch(e){event.cancelled=true;throw e;}};
+  });
+  await p.locator('#ttsToggleBtn').click();
+  await p.waitForFunction(()=>document.querySelector('#ttsStatus').textContent.includes('읽기 완료'));
+  const timed=await p.evaluate(()=>({spoken:window.__spoken,pauses:window.__pauses}));
+  assert.equal(timed.spoken.length,5);
+  assert.equal(timed.spoken[0].text,topics[2].topicName);
+  assert.equal(timed.spoken.slice(1).map(x=>x.text).join(''),topics[2].technicalComponents);
+  const expectedWaits=[1000,400,600,600];
+  assert.deepEqual(timed.pauses.map(x=>x.ms),expectedWaits);
+  for(let j=0;j<expectedWaits.length;j++){
+    assert.ok(timed.pauses[j].end-timed.pauses[j].start>=expectedWaits[j]-25);
+    assert.ok(timed.spoken[j+1].start-timed.spoken[j].end>=expectedWaits[j]-25);
+  }
+  console.log('SMART_PAUSE_NATIVE_PASS',JSON.stringify(timed.spoken.slice(1).map(x=>x.text.trim())),timed.pauses.map(x=>Math.round(x.end-x.start)));
+  await p.locator('#freeTtsOptionsBtn').click();
+  await p.locator('#freeTtsPauseItem').selectOption('1500');
+  assert.equal(await p.evaluate(()=>JSON.parse(localStorage.getItem('peStudyNote.freeLocalTts.options.v1')).pauseItem),1500);
+  await p.locator('#freeTtsSmartPauses').uncheck();
+  assert.equal(await p.locator('#freeTtsPauseItem').isDisabled(),true);
+  await p.locator('#freeTtsClose').click();
+  await p.evaluate(()=>{window.__spoken=[];window.__pauses=[];});
+  await p.locator('#ttsToggleBtn').click();
+  await p.waitForFunction(()=>document.querySelector('#ttsStatus').textContent.includes('읽기 완료'));
+  assert.deepEqual(await p.evaluate(()=>window.__pauses),[]);
+  assert.equal(await p.evaluate(()=>window.__spoken.slice(1).map(x=>x.text).join('')),topics[2].technicalComponents);
+  console.log('SMART_PAUSE_DISABLED_PASS');
+  await p.locator('#freeTtsOptionsBtn').click();
+  await p.locator('#freeTtsPauseReset').click();
+  assert.equal(await p.locator('#freeTtsSmartPauses').isChecked(),true);
+  assert.equal(await p.locator('#freeTtsPauseItem').inputValue(),'600');
+  await p.locator('#freeTtsPauseField').selectOption('2000');
+  await p.locator('#freeTtsClose').click();
+  await p.evaluate(()=>{window.__spoken=[];window.__pauses=[];});
+  await p.locator('#ttsToggleBtn').click();
+  await p.waitForFunction(()=>window.__pauses.some(x=>x.ms===2000&&!x.end));
+  await p.locator('#ttsToggleBtn').click();
+  await p.waitForTimeout(250);
+  assert.equal(await p.evaluate(()=>window.__spoken.length),1);
+  assert.equal(await p.locator('#ttsToggleBtn').getAttribute('aria-pressed'),'false');
+  assert.equal(await p.evaluate(()=>window.__pauses[0].cancelled),true);
+  console.log('SMART_PAUSE_CANCEL_PASS');
+  await p.locator('#freeTtsOptionsBtn').click();
+  await p.locator('#freeTtsPauseReset').click();
+  await p.locator('#freeTtsNone').click();
+  await p.locator('#freeTtsClose').click();
+  await p.evaluate(()=>showTopicById('TQA2',{scrollList:false}));
   for(const v of [{width:820,height:1180},{width:390,height:844},{width:320,height:720}]){
     await p.setViewportSize(v);await p.locator('#freeTtsOptionsBtn').click();
     const box=await p.locator('#freeTtsPanel').boundingBox();
@@ -102,7 +163,7 @@ const server=http.createServer((req,res)=>{
   await p.locator('#freeTtsNone').click();
   await p.locator('#freeTtsVoice').selectOption('M1');
   await p.locator('#freeTtsClose').click();
-  await p.locator('#ttsRepeatBtn').click();
+  if(await p.locator('#ttsRepeatBtn').getAttribute('aria-pressed')==='true')await p.locator('#ttsRepeatBtn').click();
   await p.evaluate(()=>{new MutationObserver(()=>console.log('STATUS '+document.querySelector('#ttsStatus').textContent)).observe(document.querySelector('#ttsStatus'),{childList:true,subtree:true,characterData:true});});
   // Exercise actual WASM Supertonic worker through the real listening control.
   await p.locator('#ttsToggleBtn').click();
@@ -123,9 +184,40 @@ const server=http.createServer((req,res)=>{
   await p.waitForFunction(()=>document.querySelector('#ttsStatus').textContent.includes('읽기 완료'));
   assert.equal(modelGets,count);
   console.log('PASS waveform cache reuse');
+
+  // Actual local Supertonic inference and real WebAudio completion, not a
+  // fake TTS engine. Reuse the already verified model cache from above.
+  await p.evaluate(()=>showTopicById('TQA3',{scrollList:false}));
+  await p.locator('#freeTtsOptionsBtn').click();
+  await p.locator('#freeTtsField-components').check();
+  await p.locator('#freeTtsClose').click();
+  await p.evaluate(()=>{
+    window.__pauses=[];window.__aiPlayed=[];
+    const t=window.peStudyNoteTTS,synth=t.synth.bind(t),play=t.playAudio.bind(t);
+    let currentText='';
+    t.synth=async(text,...args)=>{const result=await synth(text,...args);currentText=text;return result;};
+    t.playAudio=async(data,seq)=>{const event={text:currentText,start:performance.now(),end:null};window.__aiPlayed.push(event);await play(data,seq);event.end=performance.now();};
+  });
+  await p.locator('#ttsToggleBtn').click();
+  await p.waitForFunction(()=>/읽기 완료|무료 음성 오류/.test(document.querySelector('#ttsStatus').textContent),undefined,{timeout:240000});
+  const aiTimed=await p.evaluate(()=>({status:document.querySelector('#ttsStatus').textContent,played:window.__aiPlayed,pauses:window.__pauses}));
+  assert.ok(aiTimed.status.includes('읽기 완료')&&!aiTimed.status.includes('대체'),aiTimed.status);
+  assert.equal(aiTimed.played.length,5);
+  assert.equal(aiTimed.played.slice(1).map(x=>x.text).join(''),topics[2].technicalComponents);
+  assert.deepEqual(aiTimed.pauses.map(x=>x.ms),expectedWaits);
+  for(let j=0;j<expectedWaits.length;j++){
+    assert.ok(aiTimed.pauses[j].end-aiTimed.pauses[j].start>=expectedWaits[j]-25);
+    assert.ok(aiTimed.played[j+1].start-aiTimed.played[j].end>=expectedWaits[j]-25);
+  }
+  assert.equal(modelGets,count);
+  console.log('SMART_PAUSE_SUPERTONIC_PASS',JSON.stringify(aiTimed.played.slice(1).map(x=>x.text.trim())),aiTimed.pauses.map(x=>Math.round(x.end-x.start)));
+  await p.locator('#freeTtsOptionsBtn').click();
+  await p.locator('#freeTtsPauseItem').selectOption('800');
+  await p.locator('#freeTtsClose').click();
   await p.reload({waitUntil:'domcontentloaded'});
   await p.waitForFunction(()=>window.__ready&&window.peStudyNoteTTS);
   assert.equal(await p.locator('#freeTtsVoice').inputValue(),'M1');
+  assert.equal(await p.locator('#freeTtsPauseItem').inputValue(),'800');
   const allVoices=await p.evaluate(async()=>{
     const worker=new Worker('./tts/free-local/supertonic-worker.mjs',{type:'module'});
     const results=[];let id=0;
