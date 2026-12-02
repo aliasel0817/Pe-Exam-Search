@@ -123,7 +123,7 @@
   function topicValue(r){
    if(!r||r[20]!=='Y')return null;
    const text=v=>v==null?'':String(v);
-   return {topicId:r[0],topicName:text(r[8]),concept:text(r[9]),keywords:text(r[10]),mnemonic:text(r[11]),relatedTopics:text(r[12]),background:text(r[22]),features:text(r[23]),technicalComponents:text(r[24]),necessity:text(r[25])};
+   return {topicId:r[0],domain:text(r[2]),domainName:text(r[3]),topicName:text(r[8]),concept:text(r[9]),keywords:text(r[10]),mnemonic:text(r[11]),relatedTopics:text(r[12]),background:text(r[22]),features:text(r[23]),technicalComponents:text(r[24]),necessity:text(r[25])};
   }
   function loadTopic(_owner,id){
    must(tid(id),'invalid topic ID');

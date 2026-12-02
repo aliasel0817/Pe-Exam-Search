@@ -9,11 +9,110 @@
  const must=(v,m)=>{if(!v)throw Error(m);};
  const id=v=>Number.isSafeInteger(v)&&v>0?String(v):typeof v==='string'&&/^[1-9]\d{0,15}$/.test(v)&&Number.isSafeInteger(Number(v))?v:null;
  const tokenBotId=t=>typeof t==='string'&&/^[1-9]\d{0,15}:[A-Za-z0-9_-]{20,200}$/.test(t)?id(t.split(':')[0]):null;
+// Display-only list rules copied exactly from the main study view. Parity
+// regression checks detect changes to either copy. No DOM or network dependency.
+function splitStudyItemsForDisplay(value) {
+  const source = String(value == null ? '' : value).trim();
+  if (!source || source === '-') return null;
+  // Existing numbered paragraphs stay unchanged; do not mistake 1) for an unmatched bracket.
+  if (/^\s*(?:\d{1,3}(?:\.(?!\d)|\))|[가-하][\).]|[①-㊿])\s*/m.test(source)) return null;
+  // Already-bulleted multi-line content has authored structure; do not number again.
+  if (/^\s*[-•]\s+/m.test(source) && source.includes('\n')) return null;
+  const matching = { '(': ')', '[': ']', '{': '}' };
+  const closers = new Set([')', ']', '}']);
+  const stack = [];
+  const items = [];
+  let part = '';
+  for (let i = 0; i < source.length; i++) {
+    const ch = source[i];
+    if (matching[ch]) stack.push(matching[ch]);
+    else if (closers.has(ch) && stack.pop() !== ch) return null;
+    if (ch === '·' && !stack.length && /\s/.test(source[i - 1] || '') && /\s/.test(source[i + 1] || '')) {
+      // A multiplication dot inside an explicit equation is not a list delimiter.
+      // Only protect clear single-letter/numeric operands; ambiguous prose
+      // and ordinary X/Y bullets retain the existing fail-closed behavior.
+      const beforeIsEquationOperand = /[=＝][^;:\n]{0,120}(?:[A-Za-z]|\d+(?:\.\d+)?)\s*$/.test(part);
+      const afterIsEquationOperand = /^\s*(?:[A-Za-z]|\d+(?:\.\d+)?)(?=\s*(?:[+\-*/×^=)·]|$))/.test(source.slice(i + 1));
+      if (beforeIsEquationOperand && afterIsEquationOperand) {
+        part += ch;
+        continue;
+      }
+      items.push(part.trim());
+      part = '';
+      continue;
+    }
+    if (ch === '\n' && !stack.length) {
+      items.push(part.trim());
+      part = '';
+      continue;
+    }
+    part += ch;
+  }
+  if (stack.length) return null;
+  items.push(part.trim());
+  if (items.length < 2 || items.some(item => item.length < 3)) return null;
+  // Preserve short dot-product/multiplication expressions.
+  if (!/[가-힣]/.test(source) && /^(?:[A-Za-z]+\([^)]*\)|[A-Za-z0-9]+)\s+·\s+(?:[A-Za-z]+\([^)]*\)|[A-Za-z0-9]+)$/.test(source)) return null;
+  return items;
+}
+function splitSimpleKoreanFeatureNamesForDisplay(value) {
+  const source = String(value == null ? '' : value).trim();
+  if (source.length > 160 || /[(){}\[\]<>:：\n\r\dA-Za-z;·|/]/.test(source)) return null;
+  const items = source.split(/\s*,\s*/);
+  if (items.length < 3 || items.length > 10) return null;
+  if (items.some(item => item.length < 3 || item.length > 18 ||
+      !/^[가-힣]+(?:[ -][가-힣]+){0,4}$/.test(item))) return null;
+  // Fail closed on predicates/sentence fragments: only clear noun-phrase
+  // labels with nominal endings qualify (never assume a comma means a list).
+  const predicate = /(?:하므로|하고|하여|해서|하며|한다|하는|하던|하도록|생기고|커짐|커지는|이므로|된다|되고|되어|이다|있다|없다|때문|더라도)/;
+  const nounEnding = /(?:성|도|율|력|인증|생성|관리|설계|분석|검증|처리|수립|구조|기능|지원|대응|통제|제어|평가|확장|구축|구현|분류|정렬|전략|목적|원리|절차|기준|효과|활용|연계|기술|영역|요소|체계|모델|모형|시스템|프로세스|정책|보안|환경|방식|조건|수준|역할|변환|배치|유형)$/;
+  if (items.some(item => predicate.test(item) || !nounEnding.test(item))) return null;
+  return items;
+}
+ const READABLE_FIELDS=new Set(['background','necessity','features','technicalComponents','keywords']);
+ const HANGUL=Array.from('가나다라마바사아자차카타파하');
+ function listNumber(i){
+  let n=i+1,label='';
+  do{n--;label=HANGUL[n%HANGUL.length]+label;n=Math.floor(n/HANGUL.length);}while(n>0);
+  return label+'. ';
+ }
+ function formatStudyField(source,kind){
+  if(typeof source!=='string'||!READABLE_FIELDS.has(kind))return source;
+  // Keywords with authored line breaks or plain comma lists retain their
+  // original structure. Only an explicit, spaced middle-dot list qualifies.
+  if(kind==='keywords'&&(!/\s·\s/.test(source)||/[\r\n]/.test(source)))return source;
+  let items=splitStudyItemsForDisplay(source);
+  if(!items&&kind==='features')items=splitSimpleKoreanFeatureNamesForDisplay(source);
+  if(!items)return source;
+  // Preserve every technical label, nested description, formula and English
+  // term; only replace list separators and expose the existing heading.
+  let heading='';
+  if(kind==='technicalComponents'){
+   const match=items[0].match(/^([^:：(){}\[\]\n]{2,28}[:：])\s*(.+)$/);
+   if(match){heading=match[1]+'\n';items[0]=match[2];}
+  }
+  return heading+items.map((item,i)=>listNumber(i)+item).join('\n');
+ }
+ function domainLabel(topic){
+  const code=typeof topic.domain==='string'?topic.domain.trim():'';
+  const name=typeof topic.domainName==='string'?topic.domainName.trim():'';
+  return code&&name&&code!==name?code+' ('+name+')':name||code||'도메인 미등록';
+ }
  function prepareTopic(topic,settings){
-  const s=core.cleanSettings(settings),body=core.buildBody(topic,s.fields),chunks=[];
+  const s=core.cleanSettings(settings);
+  // Validate the original fields before display-only conversion.
+  core.buildBody(topic,s.fields);
+  const formatted={...topic};for(const k of s.fields)formatted[k]=formatStudyField(topic[k],k);
+  let body=core.buildBody(formatted,s.fields);
+  const domain=domainLabel(topic);
+  // Oversized or multiline metadata remains complete in the body; reserve
+  // ample room for message data and keep every part's header unambiguous.
+  const inline=domain.length<=180&&!/[\r\n]/.test(domain);
+  if(!inline)body='도메인: '+domain+'\n'+body;
+  const suffix=' · '+(inline?domain:'도메인: 본문 참조'),chunks=[];
   // Conservative UTF-16 bound; never split surrogate pairs or remove original text.
   const digits=String(body.length).length;
-  const header=(part,total)=> '['+topic.topicId+' '+part+'/'+total+']\n';
+  const header=(part,total)=> '['+topic.topicId+' '+part+'/'+total+']'+suffix+'\n';
   const capacity=MAX-header('9'.repeat(digits),'9'.repeat(digits)).length;
   let chunk='';
   for(const cp of body){

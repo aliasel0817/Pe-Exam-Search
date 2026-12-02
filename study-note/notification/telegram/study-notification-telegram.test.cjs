@@ -40,6 +40,70 @@ test('Telegram 4096 UTF-16 limit, exact body recovery, valid surrogates and head
  assert.equal(p.parts[0].part,1);assert.equal(p.parts.at(-1).total,p.parts.length);
  assert.equal(tg.prepareTopic(topics.get('T0001'),settings).parts.length,1);
 });
+test('display list rules match current main view; authored content and notation remain intact',()=>{
+ const html=fs.readFileSync(path.join(__dirname,'../../study-note.html'),'utf8').replace(/\r\n/g,'\n');
+ const own=fs.readFileSync(path.join(__dirname,'study-notification-telegram.js'),'utf8').replace(/\r\n/g,'\n');
+ function extract(source,name){const a=source.indexOf('function '+name+'('),b=source.indexOf('\n}',a);assert(a>=0&&b>a);return source.slice(a,b+2);}
+ for(const n of ['splitStudyItemsForDisplay','splitSimpleKoreanFeatureNamesForDisplay'])assert.equal(extract(own,n),extract(html,n));
+ const original={...topics.get('T0001'),domain:'AI',domainName:'인공지능',concept:'원문·유지',background:'정책 수립 · 책임 관리',necessity:'위험 분석 · 투명성 확보',features:'책임성 강화 · 기술 검증',technicalComponents:'절차요소: Input/Label(입력/라벨)(Training Sample(학습 샘플)과 정답 Class(클래스)를 입력) · Prediction(예측)(Current Weight(현재 가중치)로 Perceptron Output(퍼셉트론 출력)을 계산) · Weight/Bias Update(가중치/편향 갱신)(Error×Input에 비례해 Parameter(매개변수)를 보정)',keywords:'학습률 · 결정 경계 · 활성화 함수',mnemonic:'원문 · 유지',relatedTopics:'원문 · 유지'};
+ const before=copy(original),s={...settings,fields:core.FIELDS.map(f=>f[0])},p=tg.prepareTopic(original,s);
+ assert.deepEqual(original,before);
+ assert.equal(p.parts[0].header,'[T0001 1/1] · AI (인공지능)\n');
+ assert(p.body.includes('[등장배경]\n가. 정책 수립\n나. 책임 관리'));
+ assert(p.body.includes('[필요성]\n가. 위험 분석\n나. 투명성 확보'));
+ assert(p.body.includes('[특징]\n가. 책임성 강화\n나. 기술 검증'));
+ assert(p.body.includes('절차요소:\n가. Input/Label(입력/라벨)(Training Sample(학습 샘플)과 정답 Class(클래스)를 입력)\n나. Prediction(예측)(Current Weight(현재 가중치)로 Perceptron Output(퍼셉트론 출력)을 계산)\n다. Weight/Bias Update(가중치/편향 갱신)(Error×Input에 비례해 Parameter(매개변수)를 보정)'));
+ assert(p.body.includes('[키워드]\n가. 학습률\n나. 결정 경계\n다. 활성화 함수'));
+ assert(p.body.includes('[개념]\n원문·유지'));assert(p.body.includes('[암기법]\n원문 · 유지'));assert(p.body.includes('[관련토픽]\n원문 · 유지'));
+ assert.equal(core.buildBody(original,s.fields),core.buildBody(before,s.fields));
+ for(const source of ['가. 기존 목록\n나. 기존 항목 · 내부 기호','1. 기존 항목 · 그대로\n2. 두번째 항목','① 기존 항목 · 그대로\n② 두번째 항목','- 기존 항목 · 그대로\n- 두번째 항목','책임·권한·통제','SQL(Structured Query Language, 구조화질의언어)','수식: x = a · b','x · y','정의(불완전 · 괄호','개념, 기술, 방법']){
+  const v={...original,technicalComponents:source};
+  assert(tg.prepareTopic(v,{...settings,fields:['technicalComponents']}).body.endsWith('\n'+source),source);
+ }
+ const nested={...original,technicalComponents:'정의(책임 · 권한 및 통제) · 계산(x = a · b)'};
+ assert(tg.prepareTopic(nested,{...settings,fields:['technicalComponents']}).body.endsWith('가. 정의(책임 · 권한 및 통제)\n나. 계산(x = a · b)'));
+ const keywords='책임성, 공정성, 투명성\n\n가. AI Governance(인공지능 거버넌스): 조직의 AI 정책·책임·위험·감사\n나. AIMS(인공지능 관리체계)';
+ assert(tg.prepareTopic({...original,keywords},{...settings,fields:['keywords']}).body.endsWith(keywords));
+});
+test('domain code/name and every multipart header are bounded without body loss',()=>{
+ for(const [domain,domainName,want] of [['AI','인공지능','AI (인공지능)'],['AI','','AI'],['','인공지능','인공지능'],['','','도메인 미등록'],['AI','AI','AI']]){
+  const topic={...topics.get('T0001'),domain,domainName,concept:'가🚀'.repeat(4000)};
+  const p=tg.prepareTopic(topic,settings);
+  assert(p.parts.length>1);
+  assert.equal(p.parts.map(x=>x.text).join(''),core.buildBody(topic,settings.fields));
+  p.parts.forEach((x,i)=>{assert.equal(x.header,'[T0001 '+(i+1)+'/'+p.parts.length+'] · '+want+'\n');assert(x.message.length<=4096);});
+ }
+ const long={...topics.get('T0001'),domain:'AI',domainName:'원문도메인'.repeat(1000)};
+ const p=tg.prepareTopic(long,settings);
+ assert(p.body.startsWith('도메인: AI ('+long.domainName+')\n'));
+ assert(p.parts.every(x=>x.header.includes('본문 참조')&&x.message.length<=4096));
+ assert.equal(p.parts.map(x=>x.text).join(''),p.body);
+});
+test('reader carries exact source domain without extra source reads; automatic and preview use same formatter',()=>{
+ const reader=require('../study-notification-plan-reader.js');
+ const schema='통합ID,구분,도메인,도메인명,대분류,대분류코드,코드,중요도,통합토픽,개념,키워드,암기법,관련토픽,상태,원본도메인,서브노트페이지,교재페이지,원본/연결행수,다중도메인,비고,학습대상,학습제외사유,등장배경,특징,기술요소·구성요소,필요성'.split(',');
+ const row=Array(26).fill('');row[0]='T0001';row[2]='AI';row[3]='인공지능';row[8]='Synthetic';row[20]='Y';row[24]='구성요소: 처리 기능 · 검증 기능';
+ const ranges=[];
+ const sh={getLastRow:()=>2,getRange:(r,c,h,w)=>{ranges.push([r,c,h,w]);return {getValues:()=>[r===1?schema.slice(0,w):row.slice(0,w)],createTextFinder:()=>({matchEntireCell(){return this},matchCase(){return this},useRegularExpression(){return this},findAll:()=>[{getRow:()=>2}]})}}};
+ const old=global.SpreadsheetApp;
+ try{
+  global.SpreadsheetApp={openById:()=>({getName:()=> 'topic_study_data',getSheetByName:()=>sh})};
+  const source=reader.createGasReader('synthetic-master-id-123456789');
+  const exact=source.loadTopicExact(owner,'T0001');
+  assert.equal(exact.domain,'AI');assert.equal(exact.domainName,'인공지능');
+  assert.deepEqual(ranges,[[1,1,1,26],[2,1,1,1],[2,1,1,26]]);
+  assert.deepEqual(source.loadTopic(owner,'T0001'),exact);
+  const f=fixture();const x=f.service.readSettings(f.store,owner);
+  const settings2={...settings,fields:['technicalComponents']};
+  assert(f.service.saveSettings(f.store,owner,x.version,settings2).ok);
+  f.deps.loadTopic=(_o,id)=>({...exact,topicId:id});
+  const preview=tg.prepareTopic(exact,settings2);
+  assert.equal(f.run().confirmedParts,2);
+  assert.equal(f.calls[0].payload.text,preview.parts[0].message);
+  assert.equal(core.prepareTopic(exact,settings2).body,core.buildBody(exact,settings2.fields));
+ }finally{if(old===undefined)delete global.SpreadsheetApp;else global.SpreadsheetApp=old;}
+});
+
 test('strict Telegram response classifications',()=>{
  assert.equal(tg.classifyOutcome(200,{ok:true,result:{message_id:1}}),'confirmed');
  for(const n of [400,401,403,404,429])assert.equal(tg.classifyOutcome(n,{ok:false,error_code:n}),'rejected');
