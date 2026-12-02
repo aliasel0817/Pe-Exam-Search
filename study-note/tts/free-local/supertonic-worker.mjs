@@ -1,6 +1,6 @@
 import * as ort from './vendor/ort.webgpu.min.mjs';
 import { UnicodeProcessor, Style, TextToSpeech } from './supertonic-helper.mjs';
-import { verifiedAsset } from './model-assets.mjs';
+import { verifiedAsset, verifiedRuntime } from './model-assets.mjs';
 
 ort.env.wasm.numThreads = 1; // GitHub Pages does not require cross-origin isolation.
 ort.env.wasm.proxy = false;
@@ -22,6 +22,8 @@ async function init(id, ep) {
   };
   const json = async path => JSON.parse(new TextDecoder().decode(await verifiedAsset(path,progress)));
   try {
+    // Pass verified bytes directly to ORT. Its own WASM download must not run.
+    ort.env.wasm.wasmBinary = await verifiedRuntime(progress);
     const cfg = await json('onnx/tts.json');
     const processor = new UnicodeProcessor(await json('onnx/unicode_indexer.json'));
     for (const name of models) {

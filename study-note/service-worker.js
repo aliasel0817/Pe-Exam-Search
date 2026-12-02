@@ -1,5 +1,5 @@
 // Study planner additive rollout; keep existing shell caching semantics.
-const CACHE_NAME = 'pe-study-note-shell-v4-6-30-free-local-tts-20261202';
+const CACHE_NAME = 'pe-study-note-shell-v4-6-31-free-local-tts-20261202';
 const APP_SHELL = [
   './study-note.html',
   './tts/free-local/controller.js',
@@ -55,8 +55,7 @@ self.addEventListener('fetch', event => {
 
   // Exact pinned ORT runtime only; never download it until AI TTS is selected.
   const isFreeTtsRuntime = ['/tts/free-local/vendor/ort.webgpu.min.mjs',
-    '/tts/free-local/vendor/ort-wasm-simd-threaded.asyncify.mjs',
-    '/tts/free-local/vendor/ort-wasm-simd-threaded.asyncify.wasm'].some(asset => url.pathname.endsWith(asset));
+    '/tts/free-local/vendor/ort-wasm-simd-threaded.asyncify.mjs'].some(asset => url.pathname.endsWith(asset));
   if (isFreeTtsRuntime) {
     event.respondWith((async () => {
       let cache;
@@ -69,7 +68,7 @@ self.addEventListener('fetch', event => {
     })());
     return;
   }
-  const isFreeTtsAsset = /\/tts\/free-local\/(?:controller\.js|supertonic-worker\.mjs|model-assets\.mjs|supertonic-helper\.mjs|vendor\/ort(?:\.|-)[^/]+\.(?:mjs|wasm))$/.test(url.pathname);
+  const isFreeTtsAsset = /\/tts\/free-local\/(?:controller\.js|supertonic-worker\.mjs|model-assets\.mjs|supertonic-helper\.mjs)$/.test(url.pathname);
   const isStudyNoteHtml = url.pathname.endsWith('/study-note.html');
   const isManifest = url.pathname.endsWith('/manifest.webmanifest');
   const isPlannerAsset = ['/study-planner.js','/study-planner-sync.js','/study-planner-sync-ux.js',
@@ -88,8 +87,10 @@ self.addEventListener('fetch', event => {
     event.respondWith(
       fetch(event.request, { cache: 'no-store' })
         .then(response => {
-          const copy = response.clone();
-          caches.open(CACHE_NAME).then(cache => cache.put(event.request, copy));
+          if (response.ok) {
+            const copy = response.clone();
+            event.waitUntil(caches.open(CACHE_NAME).then(cache => cache.put(event.request, copy)).catch(() => {}));
+          }
           return response;
         })
         .catch(() => caches.match(event.request, { ignoreSearch: true }))

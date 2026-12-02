@@ -4,6 +4,10 @@ const {chromium}=require('playwright-core');
 const root=path.resolve(__dirname,'../..');
 const model=path.resolve(process.env.PE_TTS_MODEL_DIR||''); if(!process.env.PE_TTS_MODEL_DIR||!fs.existsSync(path.join(model,'onnx/tts.json')))throw Error('Set PE_TTS_MODEL_DIR to verified local Supertonic 3 folder');
 const modelBase='https://huggingface.co/supertone-oss-archive/supertonic-3/resolve/aafc6e32416a594460b32413efc49d7fe4ce6d46/';
+const runtimeUrl='https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/ort-wasm-simd-threaded.asyncify.wasm';
+const runtimeFile=process.env.PE_TTS_RUNTIME_WASM;
+const realDownload=process.env.PE_TTS_REAL_DOWNLOAD==='1';
+if(!realDownload&&(!runtimeFile||!fs.existsSync(runtimeFile)))throw Error('Set PE_TTS_RUNTIME_WASM to verified runtime binary');
 let html=fs.readFileSync(path.join(root,'study-note.html'),'utf8');
 assert.equal(html.split("window.addEventListener('DOMContentLoaded', init);").length,2);
 html=html.replace("window.addEventListener('DOMContentLoaded', init);","window.addEventListener('DOMContentLoaded', () => { bindElements(); window.__ready=true; });")
@@ -12,9 +16,10 @@ html=html.replace("window.addEventListener('DOMContentLoaded', init);","window.a
 const fixture=(topicId,topicName,concept='')=>({topicId,topicName,concept,studyTarget:'Y',domain:'MG',domainName:'QA',domainOrder:1,categoryCode:'MG-01',categoryName:'QA',topicOrder:1,importance:'A',background:'',necessity:'',features:'',technicalComponents:'',keywords:'',mnemonic:'',relatedTopics:'',status:'',sourceDomain:'',subnotePages:'',textbookPages:'',studyExclusionReason:'',notes:'',sourceLinkCount:0});
 const topics=[fixture('TQA1','쿠버네티스','컨테이너 API Server, etcd 테스트. '+'기술 요소를 보존한다. '.repeat(16)),fixture('TQA2','오케스트레이션')];
 const mime={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.mjs':'text/javascript; charset=utf-8','.wasm':'application/wasm','.json':'application/json','.onnx':'application/octet-stream'};
-let modelGets=0;
+let modelGets=0,runtimeGets=0;
 const server=http.createServer((req,res)=>{
   const url=new URL(req.url,'http://localhost');
+  if(url.pathname==='/runtime.wasm'&&!realDownload){runtimeGets++;res.writeHead(200,{'Content-Type':'application/wasm','Access-Control-Allow-Origin':'*','Content-Length':fs.statSync(runtimeFile).size});fs.createReadStream(runtimeFile).pipe(res);return;}
   if(url.pathname==='/study-note.html'){res.writeHead(200,{'Content-Type':mime['.html']});res.end(html);return;}
   const isModel=url.pathname.startsWith('/model/');
   const base=isModel?model:root, rel=isModel?url.pathname.slice(7):url.pathname.slice(1);
@@ -34,7 +39,9 @@ const server=http.createServer((req,res)=>{
   await context.route('**/*',async route=>{
     const u=route.request().url();
     if(u.startsWith(origin+'/'))return route.continue();
+    if(u===runtimeUrl){if(realDownload){runtimeGets++;return route.continue();}return route.fulfill({status:302,headers:{location:origin+'/runtime.wasm','access-control-allow-origin':'*'}});}
     if(u.startsWith(modelBase)){
+      if(realDownload){modelGets++;return route.continue();}
       const file=u.slice(modelBase.length);
       return route.fulfill({status:302,headers:{location:origin+'/model/'+file,'access-control-allow-origin':'*'}});
     }
@@ -136,6 +143,7 @@ const server=http.createServer((req,res)=>{
   });
   assert.equal(allVoices.length,10);assert.ok(allVoices.every(x=>x.peak>0&&x.length>0&&x.rate===44100));
   assert.equal(modelGets,count+9,'core model files must be reused from cache after reload; only 9 new voice styles');
+  assert.equal(runtimeGets,1,'runtime must be verified and reused after reload');
   console.log('ALL_VOICES_PASS',JSON.stringify(allVoices),'modelGets',modelGets);
   console.log('PASS preference retained; blocked external requests',blocked.length,'page errors',errors.length);
   await context.close();

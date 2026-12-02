@@ -2,6 +2,12 @@
 export const MODEL_REVISION = 'aafc6e32416a594460b32413efc49d7fe4ce6d46';
 export const MODEL_BASE = 'https://huggingface.co/supertone-oss-archive/supertonic-3/resolve/' + MODEL_REVISION + '/';
 export const MODEL_CACHE = 'pe-free-tts-supertonic3-' + MODEL_REVISION;
+// The repository's audited MuPDF WASM publication policy remains unchanged.
+// Fetch only this immutable, verified upstream npm runtime binary. Never execute an unverified response.
+export const RUNTIME_URL = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/ort-wasm-simd-threaded.asyncify.wasm';
+export const RUNTIME_SIZE = 28747738;
+export const RUNTIME_SHA256 = 'ca319e9539cd0f1e291cf56074760121eaf39650f5dbf84b6e52c07f4b2944ec';
+export const RUNTIME_CACHE = 'pe-free-tts-runtime-ort-1.31.1';
 export const ASSETS = Object.freeze({
   'onnx/duration_predictor.onnx': [3700147,'c3eb91414d5ff8a7a239b7fe9e34e7e2bf8a8140d8375ffb14718b1c639325db'],
   'onnx/text_encoder.onnx': [36416150,'c7befd5ea8c3119769e8a6c1486c4edc6a3bc8365c67621c881bbb774b9902ff'],
@@ -23,9 +29,14 @@ export const ASSETS = Object.freeze({
 export async function verifiedAsset(path, progress = () => {}) {
   if (!Object.hasOwn(ASSETS,path)) throw new Error('Unknown model asset');
   const [size, expected] = ASSETS[path];
-  const url = MODEL_BASE + path;
+  return verifiedDownload(MODEL_BASE + path,size,expected,MODEL_CACHE,path,progress);
+}
+export async function verifiedRuntime(progress = () => {}) {
+  return verifiedDownload(RUNTIME_URL,RUNTIME_SIZE,RUNTIME_SHA256,RUNTIME_CACHE,'ort-wasm-simd-threaded.asyncify.wasm',progress);
+}
+async function verifiedDownload(url,size,expected,cacheName,path,progress) {
   let cache;
-  try { cache = await caches.open(MODEL_CACHE); } catch (_) {}
+  try { cache = await caches.open(cacheName); } catch (_) {}
   async function verify(buffer) {
     if (buffer.byteLength !== size) return false;
     const digest = new Uint8Array(await crypto.subtle.digest('SHA-256',buffer));

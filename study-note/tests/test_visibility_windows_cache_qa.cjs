@@ -18,6 +18,14 @@ const puppeteer = require("../../.qa-browser/node_modules/puppeteer-core");
 const root = path.resolve(__dirname, "..");
 const source = fs.readFileSync(path.join(root,"study-note.html"),"utf8");
 const swSource = fs.readFileSync(path.join(root,"service-worker.js"),"utf8");
+// Exercise the complete real production precache, not a stale handwritten subset.
+const shellAssets = require("node:vm").runInNewContext(swSource+"\nAPP_SHELL.slice()",{self:{addEventListener(){}}});
+const shellPaths = new Map(shellAssets.map(rel=>{
+ assert.match(rel,/^\.\/[a-zA-Z0-9_./-]+$/);
+ const file=path.resolve(root,rel);
+ assert.ok(file.startsWith(root+path.sep)&&fs.statSync(file).isFile(),"Missing real shell asset: "+rel);
+ return ["/"+rel.slice(2),file];
+}));
 const imageOptimizerJs = fs.readFileSync(path.join(root,"image-upload-optimizer.js"),"utf8");
 const manifest = fs.readFileSync(path.join(root,"manifest.webmanifest"),"utf8");
 const plannerJs = fs.readFileSync(path.join(root,"study-planner.js"),"utf8");
@@ -95,6 +103,13 @@ const server=http.createServer((req,res)=>{
  if(pathname==="/study-plans/pe141-100days.json"){
   res.writeHead(200,{"Content-Type":"application/json; charset=utf-8"});
   return res.end(plannerJson);
+ }
+ // Serve only explicitly enumerated shell files from the actual service worker.
+ if(shellPaths.has(pathname)){
+  const file=shellPaths.get(pathname);
+  const mime={".js":"text/javascript; charset=utf-8",".mjs":"text/javascript; charset=utf-8",".css":"text/css; charset=utf-8",".svg":"image/svg+xml",".json":"application/json",".html":"text/html; charset=utf-8",".webmanifest":"application/manifest+json"};
+  res.writeHead(200,{"Content-Type":mime[path.extname(file)]||"application/octet-stream"});
+  return res.end(fs.readFileSync(file));
  }
  res.writeHead(404,{"Content-Type":"text/plain; charset=utf-8"});
  res.end("Local PR QA asset not found");
