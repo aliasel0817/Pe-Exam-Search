@@ -415,6 +415,102 @@ async function addVerifiedMissingPlan(db,summary,parsed){
   };p.onsuccess=apply;q.onsuccess=apply;c.onsuccess=apply;m.onsuccess=apply;
  });
 }
+// One explicitly approved, already committed schedule replacement. The
+// digests identify the complete snapshots (including plan ID), not topic content.
+// Do not generalize this consent to other plans or future revisions.
+const APPROVED_REVISION_2=Object.freeze({
+ from:'33f8ab2d62388f52a4d1a3598526dd773a23a18368754b320b0a0203de6683df',
+ to:'68800515ab3a6e72fe482807ab8b3ff498f996bb5f66560df0f7d8ef9bbe129b',
+ revision:2
+});
+function approvedReplacement(summary){
+ const p=testEnabled()?root.PE_PLANNER_TEST_APPROVED_REVISION:APPROVED_REVISION_2;
+ return p&&activeSummary(summary)&&p.revision===2&&summary.activeRevision===2&&summary.activeHash===p.to&&
+  /^[a-f0-9]{64}$/.test(p.from)&&/^[a-f0-9]{64}$/.test(p.to)&&p.from!==p.to?p:null;
+}
+async function approvedPlanConflict(c,policy,safeOpIds){
+ if(c.kind!=='plan')return false;
+ const d=c.details||{};
+ if(d.code==='LOCAL_PLAN_DIVERGED'&&d.localHash===policy.from&&d.remoteHash===policy.to)return true;
+ if(d.code==='UNKNOWN_BASE'&&safeOpIds.has(c.operationId)&&d.remote?.activeHash===policy.to)return true;
+ if(c.reason==='PLAN_DIVERGENCE'&&c.local&&c.remote){
+  try{return await sha256(canonicalPlan(c.local))===policy.from&&await sha256(canonicalPlan(c.remote))===policy.to;}
+  catch(_){return false;}
+ }
+ return false;
+}
+async function refreshApprovedRevision(db,transport,summary){
+ const policy=approvedReplacement(summary);if(!policy)return 'not-target';
+ const id=summary.planId,snapshot=await sharedSnapshot(db);
+ const local=snapshot[STORES.plan].find(p=>p.id===id);
+ if(!local)return 'missing';
+ const localHash=await sha256(canonicalPlan(local));
+ if(localHash!==policy.from&&localHash!==policy.to)return 'different';
+ const meta=new Map(snapshot[STORES.meta].map(x=>[x.key,x]));
+ const prior=meta.get('plan:'+id),marker=meta.get('plan:new-share:'+id);
+ const ops=snapshot[STORES.outbox].filter(o=>o.planId===id);
+ const planOps=ops.filter(o=>o.kind==='plan');
+ const planConflicts=snapshot[STORES.conflict].filter(c=>c.kind==='plan'&&conflictForPlan(c,id));
+ if(localHash===policy.to&&!planOps.length&&!planConflicts.length&&prior?.hash===policy.to&&prior.revision===2)return 'same';
+ if(holdApprovedMigration(meta.get('migration'))||prior&&(prior.revision>2||![policy.from,policy.to].includes(prior.hash)))return 'held';
+ // Archive only exact obsolete schedule operations. An attempted operation is
+ // safe to retire only when its CAS base precedes the already committed revision.
+ for(const op of planOps){
+  let hash;try{hash=await sha256(canonicalPlan(op.plan));}catch(_){return 'held';}
+  if(hash!==policy.from||op.attempted&&![0,1].includes(op.baseRevision))return 'held';
+ }
+ const safeOpIds=new Set(planOps.map(o=>o.id));
+ if(marker&&!safeOpIds.has(marker.operationId))return 'held';
+ for(const c of planConflicts)if(!await approvedPlanConflict(c,policy,safeOpIds))return 'held';
+ const parsed=await loadSchedule(transport,summary);
+ if(parsed.id!==id||await sha256(canonicalPlan(parsed))!==policy.to)throw Error('Approved schedule verification failed');
+ // Recheck the signed catalog after the potentially lengthy chunk download.
+ const fresh=await transport.get('studyPlans',{});
+ const matches=fresh?.plans?.filter(s=>s.planId===id)||[];
+ if(!fresh?.ok||fresh.plannerSyncVersion!==VERSION||matches.length!==1||!approvedReplacement(matches[0]))return 'held';
+ const assigned=new Set(parsed.days.flatMap(d=>d.ids.map(t=>id+'|'+d.date+'|'+t)));
+ const archiveId='approved-plan-revision:'+id+':'+uuid();
+ const relatedConflicts=snapshot[STORES.conflict].filter(c=>conflictForPlan(c,id));
+ // All writes are device-local in one IndexedDB transaction. Progress rows are
+ // never changed. Obsolete pending progress stays available, with a conflict
+ // marker instead of a write against a different date/topic slot.
+ return transaction(db,[STORES.plan,STORES.meta,STORES.outbox,STORES.conflict,STORES.backup],'readwrite',(tx,finish)=>{
+  const ps=tx.objectStore(STORES.plan),ms=tx.objectStore(STORES.meta),qs=tx.objectStore(STORES.outbox),cs=tx.objectStore(STORES.conflict);
+  const p=ps.get(id),q=qs.getAll(),c=cs.getAll(),m=ms.getAll();let n=0;
+  const apply=()=>{if(++n!==4)return;
+   const currentMeta=new Map(m.result.map(x=>[x.key,x]));
+   const currentOps=q.result.filter(o=>o.planId===id);
+   const currentConflicts=c.result.filter(row=>conflictForPlan(row,id));
+   const eq=(a,b)=>JSON.stringify(a??null)===JSON.stringify(b??null);
+   if(!eq(p.result,local)||!eq(currentOps,ops)||!eq(currentConflicts,relatedConflicts)||
+    !eq(currentMeta.get('plan:'+id),prior)||!eq(currentMeta.get('plan:new-share:'+id),marker)||
+    !eq(currentMeta.get('migration'),meta.get('migration'))||holdApprovedMigration(currentMeta.get('migration'))){finish('held');return;}
+   const obsoleteProgress=ops.filter(o=>o.kind==='progress'&&!assigned.has(o.key)&&o.state!=='conflict');
+   tx.objectStore(STORES.backup).add({id:archiveId,state:'APPROVED_PLAN_REVISION_REFRESH',createdAt:now(),
+    planId:id,fromHash:localHash,toHash:policy.to,revision:2,plan:clone(local),prior:prior?clone(prior):null,
+    marker:marker?clone(marker):null,retiredPlanOperations:clone(planOps),retiredPlanConflicts:clone(planConflicts),
+    heldProgressOperations:clone(obsoleteProgress)});
+   ps.put(parsed);
+   ms.put({key:'plan:'+id,hash:policy.to,revision:2});
+   if(marker)ms.delete('plan:new-share:'+id);
+   for(const op of planOps)qs.delete(op.id);
+   for(const row of planConflicts)cs.delete(row.id);
+   const heldKeys=new Set(c.result.map(row=>row.id));
+   for(const op of obsoleteProgress){
+    qs.put({...op,state:'conflict'});
+    const key='progress:'+op.key;
+    if(!heldKeys.has(key)){
+     cs.add({id:key,kind:'progress',key:op.key,
+      details:{code:'OBSOLETE_PLAN_SLOT',fromHash:policy.from,activeHash:policy.to},operationId:op.id,at:now()});
+     heldKeys.add(key);
+    }
+   }
+   finish('downloaded');
+  };
+  p.onsuccess=apply;q.onsuccess=apply;c.onsuccess=apply;m.onsuccess=apply;
+ });
+}
+
 async function acknowledgeSharedNew(db,op,summary){
  return transaction(db,[STORES.outbox,STORES.meta],'readwrite',(tx,finish)=>{
   const q=tx.objectStore(STORES.outbox),ms=tx.objectStore(STORES.meta),r=q.get(op.id),m=ms.get('plan:new-share:'+op.planId);let n=0;
@@ -423,8 +519,8 @@ async function acknowledgeSharedNew(db,op,summary){
   };r.onsuccess=apply;m.onsuccess=apply;
  });
 }
-// Additive catalog sharing is not migration: never replace or delete a local plan,
-// never upload restored/legacy operations or progress before the existing approval gate.
+// Catalog sharing remains additive except for the exact, separately approved
+// revision transition above. Never upload restored/legacy operations before approval.
 async function shareCatalog(db,transport,onShared){
  const result={downloaded:0,uploaded:0,held:0,failed:0,state:'checked'};
  const initial=await migration(db);
@@ -434,9 +530,15 @@ async function shareCatalog(db,transport,onShared){
  const remote=new Map();
  for(const info of list.plans){if(!activeSummary(info)||remote.has(info.planId))throw Error('학습계획 목록 무결성 오류');remote.set(info.planId,info);}
  let snapshot=await sharedSnapshot(db);
- const present=new Set(snapshot[STORES.plan].map(p=>p.id));
+ const present=new Set(snapshot[STORES.plan].map(p=>p.id)),heldRevisionIds=new Set();
  for(const info of remote.values()){
-  if(present.has(info.planId))continue;
+  if(present.has(info.planId)){
+   if(approvedReplacement(info)){
+    try{const state=await refreshApprovedRevision(db,transport,info);if(state==='downloaded')result.downloaded++;else if(state==='held'){heldRevisionIds.add(info.planId);result.held++;}}
+    catch(error){heldRevisionIds.add(info.planId);result.failed++;console.warn('Approved schedule refresh deferred:',error?.message||error);}
+   }
+   continue;
+  }
   if(snapshot[STORES.outbox].some(o=>o.planId===info.planId)||snapshot[STORES.conflict].some(c=>conflictForPlan(c,info.planId))){result.held++;continue;}
   try{const parsed=await loadSchedule(transport,info);if(await addVerifiedMissingPlan(db,info,parsed))result.downloaded++;else result.held++;}
   catch(error){result.failed++;console.warn('Shared plan download deferred:',error?.message||error);}
@@ -450,7 +552,7 @@ async function shareCatalog(db,transport,onShared){
  const meta=new Map(snapshot[STORES.meta].map(x=>[x.key,x])),local=new Map(snapshot[STORES.plan].map(x=>[x.id,x]));
  const ops=snapshot[STORES.outbox].filter(o=>o.kind==='plan');
  for(const op of ops){
-  const marker=meta.get('plan:new-share:'+op.planId);if(marker?.operationId!==op.id)continue;
+  const marker=meta.get('plan:new-share:'+op.planId);if(marker?.operationId!==op.id||heldRevisionIds.has(op.planId))continue;
   if(holdNewPublication(meta.get('migration'))||op.state==='conflict'||ops.some(x=>x.planId===op.planId&&x.id!==op.id)||
    snapshot[STORES.conflict].some(c=>conflictForPlan(c,op.planId))||!local.has(op.planId)||
    (op.baseRevision!==undefined&&op.baseRevision!==0)){result.held++;continue;}
@@ -484,8 +586,14 @@ async function runSync(db,transport,options={}){
  const result={state:'syncing',plansUploaded:shared?.uploaded||0,plansDownloaded:shared?.downloaded||0,progressUploaded:0,progressDownloaded:0,conflicts:0,sharedResult:shared};
  const list=await transport.get('studyPlans',{});
  if(!list?.ok||list.plannerSyncVersion!==VERSION||!Array.isArray(list.plans))throw Error('격리 서버 동기화 버전 불일치');
- const remote=new Map(list.plans.map(x=>[x.planId,x])),pending=await all(db,STORES.outbox);
- const blockedPlans=new Set((await all(db,STORES.conflict)).filter(x=>x.kind==='plan').map(x=>x.key));
+ const remote=new Map(list.plans.map(x=>[x.planId,x])),approvedHeld=new Set();
+ for(const info of remote.values())if(approvedReplacement(info)){
+  const state=await refreshApprovedRevision(db,transport,info);
+  if(state==='downloaded')result.plansDownloaded++;
+  if(state==='held')approvedHeld.add(info.planId);
+ }
+ const pending=await all(db,STORES.outbox);
+ const blockedPlans=new Set([...approvedHeld,...(await all(db,STORES.conflict)).filter(x=>x.kind==='plan').map(x=>x.key)]);
  let byPlan=new Set(pending.filter(x=>x.kind==='plan').map(x=>x.planId));
  for(const op of pending.filter(x=>x.kind==='plan'&&x.state!=='conflict').sort((a,b)=>a.createdAt.localeCompare(b.createdAt))){
   if(blockedPlans.has(op.planId))continue;
@@ -517,14 +625,14 @@ async function runSync(db,transport,options={}){
  }
  const after=await status(db);
  result.pending=after.pending;result.conflicts=after.conflicts;
- const planOk=after.planPending===0&&after.planConflicts===0&&after.conflicts===after.planConflicts+after.progressConflicts;
- const progressOk=after.progressPending===0&&after.progressConflicts===0&&after.planConflicts===0&&after.planPending===0&&after.conflicts===after.planConflicts+after.progressConflicts;
+ const planOk=approvedHeld.size===0&&after.planPending===0&&after.planConflicts===0&&after.conflicts===after.planConflicts+after.progressConflicts;
+ const progressOk=approvedHeld.size===0&&after.progressPending===0&&after.progressConflicts===0&&after.planConflicts===0&&after.planPending===0&&after.conflicts===after.planConflicts+after.progressConflicts;
  const at=now();
  result.planResult={state:planOk?'confirmed':'partial',at:planOk?at:null};
  result.progressResult={state:progressOk?'confirmed':'partial',at:progressOk?at:null};
  if(planOk)await save(db,STORES.meta,{key:'lastPlanSyncAt',at});
  if(progressOk)await save(db,STORES.meta,{key:'lastProgressSyncAt',at});
- result.state=after.pending||after.conflicts?'partial':'synced';
+ result.state=approvedHeld.size||after.pending||after.conflicts?'partial':'synced';
  if(result.state==='synced')await save(db,STORES.meta,{key:'lastSuccess',at});
  return result;
 }

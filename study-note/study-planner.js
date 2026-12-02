@@ -759,7 +759,7 @@ function loadStage6UxAddon(){
 }
 function loadSyntheticSyncAddon(){
  if(window.PEPlannerSyncClient){loadStage6UxAddon();loadStage5FirstMigrationAddon();plannerSyncStatus().catch(console.error);return;}
- const script=document.createElement('script');script.src='./study-planner-sync.js?v=20261130-auto-share-v1';
+ const script=document.createElement('script');script.src='./study-planner-sync.js?v=20261202-approved-revision2';
  script.async=true;
  script.onload=()=>{loadStage6UxAddon();loadStage5FirstMigrationAddon();plannerSyncStatus().catch(console.error);};
  script.onerror=()=>console.warn('Planner sync addon unavailable; existing local study planner remains usable.');
