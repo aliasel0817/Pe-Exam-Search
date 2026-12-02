@@ -48,7 +48,7 @@ test('display list rules match current main view; authored content and notation 
  const original={...topics.get('T0001'),domain:'AI',domainName:'인공지능',concept:'원문·유지',background:'정책 수립 · 책임 관리',necessity:'위험 분석 · 투명성 확보',features:'책임성 강화 · 기술 검증',technicalComponents:'절차요소: Input/Label(입력/라벨)(Training Sample(학습 샘플)과 정답 Class(클래스)를 입력) · Prediction(예측)(Current Weight(현재 가중치)로 Perceptron Output(퍼셉트론 출력)을 계산) · Weight/Bias Update(가중치/편향 갱신)(Error×Input에 비례해 Parameter(매개변수)를 보정)',keywords:'학습률 · 결정 경계 · 활성화 함수',mnemonic:'원문 · 유지',relatedTopics:'원문 · 유지'};
  const before=copy(original),s={...settings,fields:core.FIELDS.map(f=>f[0])},p=tg.prepareTopic(original,s);
  assert.deepEqual(original,before);
- assert.equal(p.parts[0].header,'[T0001 1/1] · AI (인공지능)\n');
+ assert.equal(p.parts[0].header,'[T0001 1/1] · AI (인공지능) · 대분류: 미등록\n');
  assert(p.body.includes('[등장배경]\n가. 정책 수립\n나. 책임 관리'));
  assert(p.body.includes('[필요성]\n가. 위험 분석\n나. 투명성 확보'));
  assert(p.body.includes('[특징]\n가. 책임성 강화\n나. 기술 검증'));
@@ -71,7 +71,7 @@ test('domain code/name and every multipart header are bounded without body loss'
   const p=tg.prepareTopic(topic,settings);
   assert(p.parts.length>1);
   assert.equal(p.parts.map(x=>x.text).join(''),core.buildBody(topic,settings.fields));
-  p.parts.forEach((x,i)=>{assert.equal(x.header,'[T0001 '+(i+1)+'/'+p.parts.length+'] · '+want+'\n');assert(x.message.length<=4096);});
+  p.parts.forEach((x,i)=>{assert.equal(x.header,'[T0001 '+(i+1)+'/'+p.parts.length+'] · '+want+' · 대분류: 미등록\n');assert(x.message.length<=4096);});
  }
  const long={...topics.get('T0001'),domain:'AI',domainName:'원문도메인'.repeat(1000)};
  const p=tg.prepareTopic(long,settings);
@@ -79,10 +79,28 @@ test('domain code/name and every multipart header are bounded without body loss'
  assert(p.parts.every(x=>x.header.includes('본문 참조')&&x.message.length<=4096));
  assert.equal(p.parts.map(x=>x.text).join(''),p.body);
 });
-test('reader carries exact source domain without extra source reads; automatic and preview use same formatter',()=>{
+test('category metadata on every part, fallback and complete original body',()=>{
+ for(const [categoryCode,categoryName,want] of [['CA-02','파이프라인·명령어병렬성','CA-02 (파이프라인·명령어병렬성)'],['CA-02','','CA-02'],['','파이프라인·명령어병렬성','파이프라인·명령어병렬성'],['','','미등록'],['CA-02','CA-02','CA-02']]){
+  const topic={...topics.get('T0001'),domain:'CA',domainName:'컴퓨터구조',categoryCode,categoryName,concept:'학습🚀'.repeat(2200)};
+  const original=copy(topic),p=tg.prepareTopic(topic,settings);
+  assert.deepEqual(topic,original);
+  assert(p.parts.length>1);
+  assert.equal(p.parts.map(x=>x.text).join(''),core.buildBody(topic,settings.fields));
+  p.parts.forEach((x,i)=>{assert.equal(x.header,'[T0001 '+(i+1)+'/'+p.parts.length+'] · CA (컴퓨터구조) · 대분류: '+want+'\n');assert(x.message.length<=4096);});
+ }
+ for(const name of ['긴분류'.repeat(1000),'분류1\n분류2']){
+  const topic={...topics.get('T0001'),domain:'CA',domainName:'컴퓨터구조',categoryCode:'CA-02',categoryName:name};
+  const p=tg.prepareTopic(topic,settings);
+  assert.equal(p.body,'대분류: CA-02 ('+name+')\n'+core.buildBody(topic,settings.fields));
+  assert(p.parts.every(x=>x.header.includes('대분류: 본문 참조')&&x.message.length<=4096));
+  assert.equal(p.parts.map(x=>x.text).join(''),p.body);
+ }
+});
+
+test('reader carries exact source domain and category without extra source reads; automatic and preview use same formatter',()=>{
  const reader=require('../study-notification-plan-reader.js');
  const schema='통합ID,구분,도메인,도메인명,대분류,대분류코드,코드,중요도,통합토픽,개념,키워드,암기법,관련토픽,상태,원본도메인,서브노트페이지,교재페이지,원본/연결행수,다중도메인,비고,학습대상,학습제외사유,등장배경,특징,기술요소·구성요소,필요성'.split(',');
- const row=Array(26).fill('');row[0]='T0001';row[2]='AI';row[3]='인공지능';row[8]='Synthetic';row[20]='Y';row[24]='구성요소: 처리 기능 · 검증 기능';
+ const row=Array(26).fill('');row[0]='T0001';row[2]='AI';row[3]='인공지능';row[4]='딥러닝·신경망';row[5]='AI-05';row[8]='Synthetic';row[20]='Y';row[24]='구성요소: 처리 기능 · 검증 기능';
  const ranges=[];
  const sh={getLastRow:()=>2,getRange:(r,c,h,w)=>{ranges.push([r,c,h,w]);return {getValues:()=>[r===1?schema.slice(0,w):row.slice(0,w)],createTextFinder:()=>({matchEntireCell(){return this},matchCase(){return this},useRegularExpression(){return this},findAll:()=>[{getRow:()=>2}]})}}};
  const old=global.SpreadsheetApp;
@@ -90,7 +108,7 @@ test('reader carries exact source domain without extra source reads; automatic a
   global.SpreadsheetApp={openById:()=>({getName:()=> 'topic_study_data',getSheetByName:()=>sh})};
   const source=reader.createGasReader('synthetic-master-id-123456789');
   const exact=source.loadTopicExact(owner,'T0001');
-  assert.equal(exact.domain,'AI');assert.equal(exact.domainName,'인공지능');
+  assert.equal(exact.domain,'AI');assert.equal(exact.domainName,'인공지능');assert.equal(exact.categoryName,'딥러닝·신경망');assert.equal(exact.categoryCode,'AI-05');
   assert.deepEqual(ranges,[[1,1,1,26],[2,1,1,1],[2,1,1,26]]);
   assert.deepEqual(source.loadTopic(owner,'T0001'),exact);
   const f=fixture();const x=f.service.readSettings(f.store,owner);
@@ -98,6 +116,7 @@ test('reader carries exact source domain without extra source reads; automatic a
   assert(f.service.saveSettings(f.store,owner,x.version,settings2).ok);
   f.deps.loadTopic=(_o,id)=>({...exact,topicId:id});
   const preview=tg.prepareTopic(exact,settings2);
+  assert.equal(preview.parts[0].header,'[T0001 1/1] · AI (인공지능) · 대분류: AI-05 (딥러닝·신경망)\n');
   assert.equal(f.run().confirmedParts,2);
   assert.equal(f.calls[0].payload.text,preview.parts[0].message);
   assert.equal(core.prepareTopic(exact,settings2).body,core.buildBody(exact,settings2.fields));
