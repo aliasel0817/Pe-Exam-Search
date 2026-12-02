@@ -495,11 +495,15 @@ async function refreshApprovedRevision(db,transport,summary){
    if(marker)ms.delete('plan:new-share:'+id);
    for(const op of planOps)qs.delete(op.id);
    for(const row of planConflicts)cs.delete(row.id);
+   const heldKeys=new Set(c.result.map(row=>row.id));
    for(const op of obsoleteProgress){
     qs.put({...op,state:'conflict'});
     const key='progress:'+op.key;
-    if(!c.result.some(row=>row.id===key))cs.add({id:key,kind:'progress',key:op.key,
-     details:{code:'OBSOLETE_PLAN_SLOT',fromHash:policy.from,activeHash:policy.to},operationId:op.id,at:now()});
+    if(!heldKeys.has(key)){
+     cs.add({id:key,kind:'progress',key:op.key,
+      details:{code:'OBSOLETE_PLAN_SLOT',fromHash:policy.from,activeHash:policy.to},operationId:op.id,at:now()});
+     heldKeys.add(key);
+    }
    }
    finish('downloaded');
   };
