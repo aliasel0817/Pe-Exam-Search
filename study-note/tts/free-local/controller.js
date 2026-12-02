@@ -1,6 +1,226 @@
 /* Local-only Study Note TTS. Legacy MP3 controller is not loaded here. */
 (function () {
   'use strict';
+  // Build a read-only speech plan. Every segment is a slice of the exact raw
+  // text; pauses are control metadata, never inserted into the source.
+  const PAUSE_DEFAULTS=Object.freeze({smartPauses:true,pauseSentence:300,pauseItem:600,pauseParagraph:800,pauseField:1000});
+  const PAUSE_VALUES=Object.freeze([0,200,300,400,500,600,800,1000,1500,2000]);
+  const PAUSE_FIELDS=[['freeTtsPauseSentence','pauseSentence','문장 사이'],['freeTtsPauseItem','pauseItem','목록 항목 사이'],['freeTtsPauseParagraph','pauseParagraph','문단 사이'],['freeTtsPauseField','pauseField','학습 항목 사이']];
+  function pauseOptions(raw){
+    const result={smartPauses:raw?.smartPauses!==false};
+    for(const [,key] of PAUSE_FIELDS){
+      const v=raw?.[key];
+      result[key]=typeof v==='number'&&PAUSE_VALUES.includes(v)?v:PAUSE_DEFAULTS[key];
+    }
+    return result;
+  }
+  const KOREAN_MARKERS='가나다라마바사아자차카타파하';
+  function markerValue(mark){
+    const hierarchical=mark.match(/^(\d{1,3}(?:\.\d{1,3})+)\.(?=$)/);
+    if(hierarchical){const parts=hierarchical[1].split('.');return ['hierarchy:'+parts.slice(0,-1).join('.'),Number(parts.at(-1))];}
+    const v=mark.replace(/[().]/g,'');
+    if(/^\d+$/.test(v))return ['number',Number(v)];
+    if(/^[A-Za-z]$/.test(v))return [v===v.toUpperCase()?'upper':'lower',v.toLowerCase().charCodeAt(0)-96];
+    if(KOREAN_MARKERS.includes(v))return ['hangul',KOREAN_MARKERS.indexOf(v)+1];
+    const n=v.codePointAt(0);
+    if(n>=0x2460&&n<=0x2473)return ['circle',n-0x245f];
+    if(n>=0x3251&&n<=0x325f)return ['circle',n-0x323c];
+    if(n>=0x32b1&&n<=0x32bf)return ['circle',n-0x328d];
+    return ['other',0];
+  }
+  function listMarkers(line){
+    const out=[];
+    const re=/(^|[ \t])((?:\*\*|__)?(\d{1,3}(?:\.\d{1,3}){1,4}\.|\d{1,3}[.)]|\(\d{1,3}\)|[A-Za-z가나다라마바사아자차카타파하][.)]|\([A-Za-z가나다라마바사아자차카타파하]\)|[①-⑳㉑-㉟㊱-㊿])(?:\*\*|__)?)(?=[ \t]+\S|[^\s\d])/gu;
+    for(const m of line.matchAll(re)){
+      const start=m.index+m[1].length, end=start+m[2].length;
+      const [type,value]=markerValue(m[3]);
+      // A dot without a following space is a decimal, filename or version,
+      // not a numbered list. Circled numerals alone may touch the label.
+      if(type!=='circle'&&!/^(?:[ \t]+\S|[가-힣])/.test(line.slice(end)))continue;
+      if(type==='circle'&&/^[ \t]*[①-⑳㉑-㉟㊱-㊿]/u.test(line.slice(end)))continue;
+      if(value<1)continue;
+      out.push({start,end,type,value,mark:m[3]});
+    }
+    // Circled sequential labels can also be authored without spaces.
+    for(const m of line.matchAll(/[①-⑳㉑-㉟㊱-㊿](?=[ \t]*[^\s①-⑳㉑-㉟㊱-㊿])/gu)){
+      const start=m.index;
+      if(out.some(x=>x.start===start||start>x.start&&start<x.end))continue;
+      const [type,value]=markerValue(m[0]);out.push({start,end:start+1,type,value,mark:m[0]});
+    }
+    return out.sort((a,b)=>a.start-b.start);
+  }
+  function isHeading(line){
+    const value=line.trim();
+    if(!value||value.length>90)return false;
+    if(/^#{1,6}[ \t]+\S/.test(value))return true;
+    if(/^(?:\*\*|__)[^.!?。！？\r\n]{1,72}(?:\*\*|__)$/.test(value))return true;
+    return /[:：](?:\*\*|__)?$/.test(value)&&!/[=＝;；]/.test(value);
+  }
+  function protectedText(source){
+    const mask=new Uint8Array(source.length);
+    const ranges=[
+      /(?:https?:\/\/|ftp:\/\/|www\.)[^\s<>"\x60]+/giu,
+      /[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}/gu,
+      /\x60{3}[\s\S]*?(?:\x60{3}|$)|~~~[\s\S]*?(?:~~~|$)/gu,
+      /\x60[^\x60\r\n]*\x60/gu,
+      /\\\([\s\S]*?(?:\\\)|$)|\\\[[\s\S]*?(?:\\\]|$)|\$\$[\s\S]*?(?:\$\$|$)|\$[^$\r\n]+\$/gu,
+      /(?:\b[A-Za-z]\.){2,}|\b(?:e\.g\.|i\.e\.|etc\.|vs\.|Dr\.|Mr\.|Mrs\.|Ms\.|Prof\.|No\.|Fig\.|Eq\.|ver\.|Vol\.|pp?\.)/giu,
+      /\b(?:19|20)\d{2}\.[ \t]*\d{1,2}\.[ \t]*\d{1,2}\.?/gu
+    ];
+    for(const re of ranges)for(const m of source.matchAll(re))mask.fill(1,m.index,m.index+m[0].length);
+    // Protect nested parentheses, brackets, braces (including formulas and
+    // bilingual acronyms). Unclosed groups are deliberately fail-closed.
+    const pairs={'(':')','[':']','{':'}','（':'）','［':'］','｛':'｝'};
+    const stack=[];
+    for(let i=0;i<source.length;i++){
+      if(mask[i])continue;
+      const ch=source[i];
+      if(pairs[ch])stack.push({start:i,close:pairs[ch]});
+      else if(stack.length&&ch===stack[stack.length-1].close){
+        const open=stack.pop();
+        if(!stack.length)mask.fill(1,open.start,i+1);
+      }
+    }
+    if(stack.length)mask.fill(1,stack[0].start);
+    return mask;
+  }
+  function buildSpeechPlan(value,rawOptions={},displayItems=null,max=110){
+    const source=String(value??'');
+    if(!source)return [];
+    const opts=pauseOptions(rawOptions);
+    const limit=Math.max(1,Math.min(110,Math.floor(Number(max)||110)));
+    const mask=protectedText(source);
+    const inside=pos=>pos>0&&pos<source.length&&mask[pos-1]&&mask[pos];
+    const boundaries=new Map();
+    const priority={sentence:1,item:2,heading:3,paragraph:4};
+    const ms={sentence:opts.pauseSentence,item:opts.pauseItem,heading:Math.min(opts.pauseItem,400),paragraph:opts.pauseParagraph};
+    const first=source.search(/\S/u);
+    const last=source.search(/\s*$/u);
+    function add(pos,kind){
+      while(pos<source.length&&/\s/u.test(source[pos]))pos++;
+      if(first<0||pos<=first||pos>=last||inside(pos))return;
+      const old=boundaries.get(pos);
+      if(!old||priority[kind]>priority[old])boundaries.set(pos,kind);
+    }
+    const markerDots=new Set();
+    let previous=null, blank=false;
+    // Logical lines, retaining CRLF and authored indentation in raw slices.
+    for(const match of source.matchAll(/[^\r\n]+|\r\n|\r|\n/gu)){
+      const line=match[0], start=match.index;
+      if(/^[\r\n]+$/.test(line))continue;
+      if(!line.trim())continue;
+      const indent=(line.match(/^[ \t]*/)||[''])[0].length;
+      const candidates=listMarkers(line).filter(m=>!inside(start+m.start));
+      const initial=candidates.find(m=>m.start===indent);
+      const bullet=/^[ \t]*(?:[-+*][ \t]+|[•▪◦●○◆◇▶▸※][ \t]*)\S/u.test(line);
+      const item=!!initial||bullet;
+      const heading=isHeading(line);
+      if(previous){
+        const gap=source.slice(previous.end,start);
+        blank=(gap.match(/\r\n|\r|\n/g)||[]).length>1;
+        const wrapped=!item&&previous.item&&indent>previous.indent&&!/[.!?。！？]$/.test(previous.line.trim());
+        const continuation=/[,，·=＝+*/^×÷→←≤≥]$/.test(previous.line.trim())||/^[ \t]*[=＝+*/^×÷→←≤≥]/.test(line);
+        if(previous.heading)add(start,'heading');
+        else if(blank)add(start,'paragraph');
+        else if(item)add(start,'item');
+        else if(!wrapped&&!continuation)add(start,'sentence');
+      }
+      // Number punctuation is never a sentence boundary. Inline numbered
+      // lists are accepted only from a line-start/heading anchor and an
+      // ascending same-family sequence. Ambiguous prose numbers stay intact.
+      for(const m of candidates){
+        if(m.mark.endsWith('.'))markerDots.add(start+m.start+line.slice(m.start,m.end).lastIndexOf('.'));
+      }
+      for(let a=0;a<candidates.length;a++){
+        const anchor=candidates[a], prefix=line.slice(0,anchor.start);
+        const headed=anchor.value===1&&isHeading(prefix);
+        if(anchor.start!==indent&&!headed)continue;
+        let expected=anchor.value+1, next=[];
+        for(let b=a+1;b<candidates.length;b++){
+          const m=candidates[b];
+          if(m.type!==anchor.type||m.value!==expected)continue;
+          // Avoid treating a naked numeric expression following a number
+          // as the next label (e.g. a date or spaced decimal notation).
+          if(/^[ \t]+\d+(?:[ \t]+|[.)%]|$)/u.test(line.slice(m.end)))continue;
+          next.push(m);expected++;
+        }
+        if(headed&&next.length)add(start+anchor.start,'heading');
+        for(const m of next)add(start+m.start,'item');
+      }
+      previous={line,end:start+line.length,heading,item,indent};
+    }
+    if(opts.smartPauses){
+      for(const m of source.matchAll(/[.!?。！？]+(?:["'”’」』]|\*\*|__)?(?=\s|$)|[。！？]+/gu)){
+        const at=m.index,end=at+m[0].length;
+        if(mask[at]||markerDots.has(at)||inside(end))continue;
+        // Ignore isolated enumeration/number dots even when a sequence
+        // cannot be proven. Explicit newline boundaries still work.
+        if(m[0]==='.'&&/(?:^|\s)\d{1,3}$/.test(source.slice(Math.max(0,at-5),at)))continue;
+        add(end,'sentence');
+      }
+      // Use only exact, reversible lists already accepted by the production
+      // display formatter (spaced middle-dots / short noun lists). No
+      // translations, rewritten labels, or naked commas become boundaries.
+      if(Array.isArray(displayItems)&&displayItems.length>1&&!/[\r\n]/.test(source)){
+        const cuts=[];let cursor=0,valid=true;
+        for(let i=0;i<displayItems.length;i++){
+          const item=displayItems[i];
+          if(typeof item!=='string'||!item.trim()){valid=false;break;}
+          const at=source.indexOf(item,cursor);
+          const sep=at<0?'':source.slice(cursor,at);
+          if(at<0||!(i===0?/^\s*$/:/^\s*(?:·|,)\s*$/).test(sep)||inside(at)){valid=false;break;}
+          if(i>0)cuts.push(at);
+          cursor=at+item.length;
+        }
+        if(valid&&!source.slice(cursor).trim()){
+          // Outside a protected group, an equation may use a spaced dot.
+          const explicitEquation=/[=＝∑∫√]/u.test(source.replace(/[=＝∑∫√]/gu,(ch,at)=>mask[at]?' ':ch));
+          if(!explicitEquation)for(const at of cuts)add(at,'item');
+        }
+      }
+    }else boundaries.clear();
+    // Chunk long ranges without adding artificial pauses. Prefer safe word
+    // boundaries; a token longer than the engine limit must still be chunked.
+    const result=[];
+    let begin=0;
+    const endPoints=[...boundaries.keys()].sort((a,b)=>a-b).concat(source.length);
+    for(const end of endPoints){
+      if(end<=begin)continue;
+      const kind=boundaries.get(end)||'none';
+      let pos=begin, lastSpoken=-1;
+      while(pos<end){
+        let cut=pos,count=0;
+        while(cut<end&&count<limit){cut+=source.codePointAt(cut)>0xffff?2:1;count++;}
+        if(cut<end){
+          let best=0;
+          for(let p=cut;p>pos;p--){
+            if(/[\uDC00-\uDFFF]/u.test(source[p]||''))continue;
+            if(!inside(p)&&/\s/u.test(source[p-1]||'')&&!markerDots.has(p-2)){best=p;break;}
+          }
+          if(best>pos)cut=best;
+          else if(inside(cut)){
+            for(let p=cut;p>pos;p--){
+              if(!inside(p)&&!(/[\uDC00-\uDFFF]/u.test(source[p]||''))){cut=p;break;}
+            }
+          }
+        }
+        const part=source.slice(pos,cut);
+        result.push({text:part,kind:'none',pauseAfter:0});
+        if(part.trim())lastSpoken=result.length-1;
+        pos=cut;
+      }
+      if(lastSpoken>=0&&kind!=='none'){
+        result[lastSpoken].kind=kind;
+        result[lastSpoken].pauseAfter=ms[kind];
+      }
+      begin=end;
+    }
+    return result;
+  }
+  // The same pure planner is exercised by Node tests, without a DOM or network.
+  if(typeof module==='object'&&module.exports&&typeof document==='undefined'){
+    module.exports={buildSpeechPlan,pauseOptions,PAUSE_DEFAULTS,PAUSE_VALUES};return;
+  }
   const BASE = new URL('./',document.currentScript.src);
   const KEY = 'peStudyNote.freeLocalTts.options.v1';
   const LEGACY = 'peStudyNote.aiTts.options.v1';
@@ -24,6 +244,7 @@
       raw = JSON.parse(own ?? localStorage.getItem(LEGACY) ?? '{}') || {};
     } catch (_) {}
     return {
+      ...pauseOptions(migrated?{}:raw),
       voice:!migrated && voiceIds.includes(raw.voice) ? raw.voice : 'default',
       rate:[0.85,1,1.15,1.25].includes(Number(raw.rate)) ? Number(raw.rate) : 1,
       mode:raw.mode === 'continuous' ? 'continuous' : 'one',
@@ -76,6 +297,10 @@
         '</select></label><label>재생 모드<select id="freeTtsMode"><option value="one">현재 토픽만</option><option value="continuous">검색 목록 연속 읽기</option></select></label>'+
         '<label>읽기 속도<select id="freeTtsRate">'+[0.85,1,1.15,1.25].map(n=>'<option value="'+n+'">'+n+'배</option>').join('')+'</select></label>'+
         '<label>다음 토픽 회상 시간<select id="freeTtsGap">'+[0,3,5].map(n=>'<option value="'+n+'">'+n+'초</option>').join('')+'</select></label></div>'+
+        '<div class="tts-field-title"><label><input id="freeTtsSmartPauses" type="checkbox"> 자동 문장 구분 및 쉬어 읽기</label></div>'+
+        '<div class="tts-settings-grid">'+PAUSE_FIELDS.map(([id,key,label])=>'<label>'+label+'<select id="'+id+'">'+PAUSE_VALUES.map(ms=>'<option value="'+ms+'">'+(ms/1000).toFixed(1)+'초</option>').join('')+'</select></label>').join('')+'</div>'+
+        '<p class="tts-help">번호·목록·문단 사이에 무음 시간을 넣습니다. 학습 원문은 바꾸지 않습니다. 소제목은 목록 시간의 최대 0.4초, 반복 전환은 학습 항목 시간을 사용합니다.</p>'+
+        '<button class="btn" id="freeTtsPauseReset" type="button">쉬어 읽기 기본값 복원</button>'+
         '<p class="tts-help">기본 음성은 기기에 설치된 로컬 음성만 사용합니다. Supertonic 3 최초 재생 시 약 400MB 모델과 실행 파일을 다운로드합니다. 모바일에서는 Wi-Fi 사용을 권장합니다. 합성은 기기에서 수행하며 기존 클라우드 음성 API를 호출하지 않습니다.</p>'+
         '<div class="tts-field-title">읽기 항목 · 토픽명은 항상 읽습니다.</div><div class="tts-field-grid">'+
         FIELDS.slice(1).map(([k,,label])=>'<label><input type="checkbox" id="freeTtsField-'+k+'"> '+label+'</label>').join('')+
@@ -87,6 +312,8 @@
     }
     syncOptions(){
       for(const [id,k] of [['freeTtsVoice','voice'],['freeTtsMode','mode'],['freeTtsRate','rate'],['freeTtsGap','gap']]) $(id).value=String(this.settings[k]);
+      $('freeTtsSmartPauses').checked=this.settings.smartPauses;
+      for(const [id,key] of PAUSE_FIELDS){$(id).value=String(this.settings[key]);$(id).disabled=!this.settings.smartPauses;}
       for(const [k] of FIELDS.slice(1)) $('freeTtsField-'+k).checked=this.settings.fields[k];
       $('freeTtsModelStatus').textContent=this.settings.voice==='default'?'현재: 브라우저 기본 음성':'현재: Supertonic 3 '+this.settings.voice;
     }
@@ -107,6 +334,9 @@
       this.toggleBtn.addEventListener('click',()=>{if(long){long=false;return;} if(this.playing)this.stop('음성 재생을 중지했습니다.');else void this.start();});
       this.repeatBtn.addEventListener('click',()=>{this.settings.repeat=this.settings.repeat===1?2:1;this.changed();this.update('토픽당 '+this.settings.repeat+'회 읽기');});
       for(const [id,k,numeric] of [['freeTtsVoice','voice',false],['freeTtsMode','mode',false],['freeTtsRate','rate',true],['freeTtsGap','gap',true]]) $(id).addEventListener('change',e=>{this.settings[k]=numeric?Number(e.target.value):e.target.value;this.changed();});
+      $('freeTtsSmartPauses').addEventListener('change',e=>{this.settings.smartPauses=e.target.checked;this.changed();});
+      for(const [id,key] of PAUSE_FIELDS)$(id).addEventListener('change',e=>{this.settings[key]=Number(e.target.value);this.changed();});
+      $('freeTtsPauseReset').addEventListener('click',()=>{Object.assign(this.settings,PAUSE_DEFAULTS);this.changed();});
       for(const [k] of FIELDS.slice(1)) $('freeTtsField-'+k).addEventListener('change',e=>{this.settings.fields[k]=e.target.checked;this.changed();});
       for(const [id,value] of [['freeTtsAll',true],['freeTtsNone',false]]) $(id).addEventListener('click',()=>{for(const [k] of FIELDS.slice(1))this.settings.fields[k]=value;this.changed();});
       $('freeTtsDefault').addEventListener('click',()=>{this.settings.voice='default';this.changed();});
@@ -226,6 +456,20 @@
         try{node.start();}catch(e){finish(e);}
       });
     }
+    speechParts(topic,field,options){
+      const source=String(topic[field[1]]??'');
+      if(!options.smartPauses)return chunks(source).map(text=>({text,kind:'none',pauseAfter:0}));
+      let displayItems=null;
+      // Reuse only the existing display formatter's accepted outer lists,
+      // and then verify exact source slices before adding any pause.
+      if(!/[\r\n]/.test(source)&&(field[0]==='components'||field[0]==='features')){
+        try{
+          if(typeof window.splitStudyItemsForDisplay==='function')displayItems=window.splitStudyItemsForDisplay(source);
+          if(!displayItems&&field[0]==='features'&&typeof window.splitSimpleKoreanFeatureNamesForDisplay==='function')displayItems=window.splitSimpleKoreanFeatureNamesForDisplay(source);
+        }catch(_){}
+      }
+      return buildSpeechPlan(source,options,displayItems).filter(part=>part.text.trim());
+    }
     async start(){
       const bridge=this.bridge(), current=bridge?.currentTopic();
       if(!eligible(current)){this.update('학습대상 토픽을 선택해 주세요.');return;}
@@ -248,20 +492,29 @@
             if(!['imageViewerModal','mediaViewerModal','referencePdfViewerModal','manageModal'].every(id=>!$(id)||$(id).classList.contains('hidden')))throw new Error('뷰어 또는 관리 화면이 열려 있어 자동 이동을 중지했습니다.');
             this.expected=topic.topicId;this.topicId=topic.topicId;bridge.selectTopic(topic.topicId);this.expected='';
           }
+          const readFields=FIELDS.filter(field=>field[0]==='topic'||options.fields[field[0]])
+            .map(field=>({field,parts:this.speechParts(topic,field,options)})).filter(entry=>entry.parts.length);
           for(let pass=0;pass<options.repeat;pass++){
-            for(const field of FIELDS){
-              if(field[0]!=='topic'&&!options.fields[field[0]])continue;
-              for(const text of chunks(topic[field[1]])){
+            for(let fi=0;fi<readFields.length;fi++){
+              const {field,parts}=readFields[fi];
+              for(let pi=0;pi<parts.length;pi++){
+                const {text,pauseAfter}=parts[pi];
                 this.check(seq);this.mark(field);
                 const label=topic.topicName+' · '+field[2]+' ('+(pass+1)+'/'+options.repeat+')';
                 this.update((fallback?'AI 실패 → 무료 기본 음성 · ':'')+label);
+                let played=false;
                 if(engine!=='default'){
-                  try{const data=await this.synth(text,options,seq);this.check(seq);this.update(label+' · AI '+options.voice);await this.playAudio(data,seq);continue;}
+                  try{const data=await this.synth(text,options,seq);this.check(seq);this.update(label+' · AI '+options.voice);await this.playAudio(data,seq);played=true;}
                   catch(e){this.check(seq);this.dropWorker();engine='default';fallback=true;fallbackReason=String(e.message||e).slice(0,100);this.update('AI 음성 실패 → 무료 기본 음성으로 전환: '+fallbackReason);voice=await this.localVoice();}
                 }
-                await this.speak(text,options.rate,voice,seq);
+                if(!played)await this.speak(text,options.rate,voice,seq);
+                // Exactly one cancellable pause, after the audio has ended.
+                // A hard length split never acquires a semantic pause.
+                if(pi<parts.length-1&&pauseAfter>0)await this.wait(pauseAfter,seq);
               }
+              if(options.smartPauses&&options.pauseField>0&&fi<readFields.length-1)await this.wait(options.pauseField,seq);
             }
+            if(options.smartPauses&&options.pauseField>0&&pass<options.repeat-1)await this.wait(options.pauseField,seq);
           }
           this.clearMark();
           if(i<playlist.length-1)await this.wait(options.gap*1000,seq);

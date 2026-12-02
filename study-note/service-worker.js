@@ -1,5 +1,5 @@
 // Study planner additive rollout; keep existing shell caching semantics.
-const CACHE_NAME = 'pe-study-note-shell-v4-6-31-free-local-tts-20261202';
+const CACHE_NAME = 'pe-study-note-shell-v4-6-32-smart-tts-pauses-20261202';
 const APP_SHELL = [
   './study-note.html',
   './tts/free-local/controller.js',
