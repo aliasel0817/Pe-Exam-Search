@@ -135,14 +135,15 @@
 
 .text-highlight-status {
   display: block;
-  flex: 1 1 140px;
+  flex: 1 1 100px;
   min-width: 0;
-  margin-left: auto;
+  max-width: 100%;
+  margin-left: 0;
   color: var(--muted, #667085);
   font-size: .7rem;
   line-height: 1.5;
   overflow-wrap: anywhere;
-  text-align: right;
+  text-align: left;
 }
 
 .text-highlight-unresolved-dialog {
@@ -234,11 +235,11 @@
 ::highlight(pe-text-hl-orange) { background-color: rgba(255, 204, 128, .38); }
 
 @media (max-width: 600px) {
-  .text-highlight-bar { padding: 8px; }
-  .text-highlight-row { gap: 6px; }
+  .text-highlight-bar { padding: 6px; }
+  .text-highlight-row { gap: 4px; }
   .text-highlight-mode,
   .text-highlight-action { min-height: 36px; padding: 6px 8px; font-size: .72rem; }
-  .text-highlight-status { flex-basis: 100%; margin-left: 0; text-align: left; }
+  .text-highlight-status { flex-basis: 75px; }
   .text-highlight-help { font-size: .68rem; }
   #textHighlightPopover.text-highlight-popover { gap: 6px; padding: 8px; }
 }
