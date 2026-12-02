@@ -77,15 +77,16 @@
     conflictButton.hidden = true;
     const unresolvedButton = button('위치 확인', 'text-highlight-action', showUnresolved);
     unresolvedButton.hidden = true;
-    row.append(removeButton, undoButton, visibilityButton, syncButton, conflictButton, unresolvedButton);
+    row.append(removeButton, undoButton, visibilityButton, syncButton);
     const status = document.createElement('span');
     status.className = 'text-highlight-status';
     status.setAttribute('role', 'status');
     status.setAttribute('aria-live', 'polite');
+    row.append(status, conflictButton, unresolvedButton);
     const help = document.createElement('p');
     help.className = 'text-highlight-help';
     help.textContent = '글자를 드래그하거나 길게 눌러 선택한 뒤 색상을 누르세요. 표시한 글자를 누르면 색상 변경·지우기가 가능합니다.';
-    bar.append(row, status, help);
+    bar.append(row, help);
     actionBar.after(bar);
 
     const popover = document.createElement('div');
