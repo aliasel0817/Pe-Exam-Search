@@ -20,8 +20,8 @@
     const store = global.StudyTextHighlightStorage.create(host);
     const fields = Object.entries(FIELD_IDS).map(([id, domId]) => ({ id, element: document.getElementById(domId) }))
       .filter(field => field.element);
-    const actionBar = document.querySelector('.learning-action-bar');
-    if (!actionBar || !fields.length) return null;
+    const navigation = document.getElementById('bottomNav');
+    if (!navigation || !fields.length) return null;
     for (const field of fields) field.element.dataset.textHighlightField = field.id;
     const fieldMap = new Map(fields.map(field => [field.id, field.element]));
     let savedColor = PALETTE[0][0];
@@ -38,10 +38,9 @@
     bar.setAttribute('aria-label', '본문 형광펜');
     const row = document.createElement('div');
     row.className = 'text-highlight-row';
-    const label = document.createElement('strong');
-    label.className = 'text-highlight-label';
-    label.textContent = '본문 형광펜';
-    row.append(label);
+    row.id = 'textHighlightActions';
+    row.setAttribute('role', 'toolbar');
+    row.setAttribute('aria-label', '본문 형광펜 도구');
     const penButton = button('S펜 OFF', 'text-highlight-mode', () => {
       state.penMode = !state.penMode;
       updateControls();
@@ -82,12 +81,29 @@
     status.className = 'text-highlight-status';
     status.setAttribute('role', 'status');
     status.setAttribute('aria-live', 'polite');
-    row.append(status, conflictButton, unresolvedButton);
-    const help = document.createElement('p');
-    help.className = 'text-highlight-help';
-    help.textContent = '글자를 드래그하거나 길게 눌러 선택한 뒤 색상을 누르세요. 표시한 글자를 누르면 색상 변경·지우기가 가능합니다.';
-    bar.append(row, help);
-    actionBar.after(bar);
+    row.append(conflictButton, unresolvedButton);
+    let collapsed = true;
+    const dockToggle = button('✎', 'text-highlight-action text-highlight-dock-toggle', () => {
+      setCollapsed(!collapsed);
+      updateControls();
+      if (collapsed && row.contains(document.activeElement)) dockToggle.focus();
+    });
+    dockToggle.setAttribute('aria-controls', row.id);
+    function setCollapsed(value) {
+      collapsed = value;
+      row.hidden = value;
+      bar.classList.toggle('is-collapsed', value);
+      dockToggle.textContent = value ? '✎' : '×';
+      dockToggle.setAttribute('aria-expanded', String(!value));
+      const label = value ? '형광펜 도구 펼치기' : '형광펜 도구 숨기기';
+      dockToggle.setAttribute('aria-label', label);
+      dockToggle.title = label;
+    }
+    bar.append(row, dockToggle, status);
+    setCollapsed(true);
+    // Anchor to the existing fixed navigation dock; its own visibility and
+    // height (including small-screen wrapping) automatically carry this dock.
+    navigation.prepend(bar);
 
     const popover = document.createElement('div');
     popover.id = 'textHighlightPopover';
@@ -289,7 +305,9 @@
       const local = store.status(topicId);
       const cloud = host.cloudState();
       syncButton.disabled = !ready || state.busy || cloud.syncing;
-      syncButton.textContent = cloud.syncing ? '☁ 동기화 중' : '☁ 동기화';
+      syncButton.textContent = cloud.syncing ? '☁ 동기화 중' :
+        local.saveError ? '저장 오류 · 동기화' :
+        local.cloudPending ? '☁ 동기화 대기' : '☁ 동기화';
       conflictButton.hidden = !local.conflicts;
       conflictButton.textContent = '충돌 확인 ' + local.conflicts;
       unresolvedButton.hidden = !state.unresolved.length;
@@ -308,6 +326,11 @@
       if (state.unresolved.length) text += ' · 본문 변경으로 위치 확인 ' + state.unresolved.length + '개';
       status.textContent = text;
       status.title = text;
+      syncButton.title = text;
+      dockToggle.title = (collapsed ? '형광펜 도구 펼치기' : '형광펜 도구 숨기기') +
+        (state.penMode ? ' · S펜 ON' : '') + ' · ' + text;
+      dockToggle.dataset.penActive = String(state.penMode);
+      dockToggle.dataset.warning = String(!!(local.conflicts || local.saveError || state.unresolved.length));
     }
 
     function viewport() {
