@@ -44,7 +44,6 @@
     const penButton = button('S펜 OFF', 'text-highlight-mode', () => {
       state.penMode = !state.penMode;
       updateControls();
-      host.toast(state.penMode ? 'S펜으로 글자를 드래그하면 선택한 색으로 표시합니다. 손가락은 화면 이동에 사용하세요.' : '글자를 선택한 뒤 형광펜 색상을 눌러 주세요.');
     });
     penButton.title = 'S펜으로 글자 범위를 드래그해 바로 표시';
     row.append(penButton);
@@ -232,14 +231,13 @@
         : rangesOverlap(selected.range, item.range)))).map(item => item.record.key);
     }
 
-    async function mutate(work, message) {
+    async function mutate(work) {
       if (!canEdit()) return;
       state.busy = true;
       updateControls();
       try {
         await work();
         clearPending(true);
-        if (message) host.toast(message);
       } catch (error) {
         host.toast(error?.message || '형광펜 저장을 완료하지 못했습니다. 저장 상태를 확인해 주세요.');
       } finally {
@@ -252,13 +250,12 @@
       setColor(color);
       if (!canEdit()) return;
       if (!state.pending || state.pending.topicId !== activeTopic()) {
-        host.toast('선택한 색상을 사용합니다. 표시할 글자를 먼저 선택해 주세요.');
         return;
       }
       const pending = state.pending;
       const exactKeys = selectedKeys(true);
       if (pending.keys.length || (exactKeys.length && exactKeys.length === pending.anchors.length)) {
-        await mutate(() => store.recolor(exactKeys, state.color), '형광펜 색상을 변경했습니다.');
+        await mutate(() => store.recolor(exactKeys, state.color));
         return;
       }
       const anchors = [];
@@ -268,19 +265,19 @@
         anchors.push(anchor);
       }
       if (!anchors.length) return;
-      await mutate(() => store.add(pending.topicId, anchors, state.color), '형광펜을 표시했습니다.');
+      await mutate(() => store.add(pending.topicId, anchors, state.color));
     }
 
     async function removeSelected() {
       const keys = selectedKeys();
-      if (!keys.length) return host.toast('지울 형광펜 표시를 누르거나 해당 글자를 선택해 주세요.');
-      await mutate(() => store.remove(keys), '선택한 형광펜 표시를 지웠습니다.');
+      if (!keys.length) return;
+      await mutate(() => store.remove(keys));
     }
 
     async function undo() {
       const topicId = activeTopic();
       if (!store.canUndo(topicId)) return;
-      await mutate(() => store.undo(topicId), '마지막 형광펜 작업을 취소했습니다.');
+      await mutate(() => store.undo(topicId));
     }
 
     function updateControls() {
@@ -447,7 +444,7 @@
         const line = document.createElement('div'); line.className = 'text-highlight-unresolved-row';
         const quote = document.createElement('p'); quote.textContent = record.quote.slice(0, 240);
         const remove = button('이 표시 지우기', 'text-highlight-action', async () => {
-          await mutate(() => store.remove([record.key]), '이전 형광펜 표시를 지웠습니다.');
+          await mutate(() => store.remove([record.key]));
           line.remove();
         });
         line.append(quote, remove); dialog.append(line);
