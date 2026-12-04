@@ -75,7 +75,7 @@ function mock(method,action,data){
 const harness='<!doctype html><html lang="ko"><head><meta name="viewport" content="width=device-width, initial-scale=1"></head><body>'+
  '<button id="syncLearningBtn" type="button">학습정보 동기화</button><div class="learning-view-tabs"><button data-learning-view="recent">최근</button></div><div id="learningList"></div><nav id="learningPager"></nav>'+
  '<script>var learningView="plan",learningPage=1;var allTopics=[{topicId:"T0001",topicName:"합성 토픽",studyTarget:"Y",categoryCode:"G01",categoryName:"합성 그룹",domain:"SW"}];function renderLearningDashboard(){return StudyPlanner.render()}function navigateToLearningTopic(id){window.currentTestTopic=id}function syncLearningStates(){window.__legacySyncCount=(window.__legacySyncCount||0)+1;return Promise.resolve()}</script>'+
- '<script src="/study-note/study-planner-sync.js"></script><script src="/study-note/study-planner.js"></script></body></html>';
+ '<script src="/study-note/related-study-order.js"></script><script src="/study-note/study-planner-sync.js"></script><script src="/study-note/study-planner.js"></script></body></html>';
 const server=http.createServer((req,res)=>{
  const u=new URL(req.url,'http://127.0.0.1');
  if(u.pathname==='/__mock'){

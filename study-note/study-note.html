@@ -3243,6 +3243,7 @@ button { -webkit-tap-highlight-color: transparent; }
 
   <div id="toast" class="toast hidden" role="status"></div>
   <script src="./image-upload-optimizer.js"></script>
+  <script src="./related-study-order.js?v=20261204-related-order"></script>
   <!-- R6_RELEASE_SCRIPTS_BEGIN: inert until a separately audited release -->
   <script src="./mupdf-migration/r6/r6-release-config.js"></script>
   <script src="./mupdf-migration/r6/r6-release-policy.js"></script>
@@ -4595,7 +4596,7 @@ function compareTopics(a, b) {
 
 // Study Note application
 
-const APP_VERSION = '4.6.24-favorite-priority-sync';
+const APP_VERSION = '4.6.38-related-study-order';
 const HOME_TOPIC_ID = 'T0000';
 const QUESTION_LIST_URL = '../list.xlsx';
 const QUESTION_XLSX_LIBRARY_URL = 'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js';
@@ -6277,6 +6278,7 @@ function applyFilters({ preserveCurrent = false } = {}) {
   const domain = els.domainFilter.value;
   const category = els.categoryFilter.value;
 
+  const relatedRank = window.PERelatedStudyOrder?.index(allTopics).rank;
   filteredTopics = allTopics.filter(topic => {
     if (target !== 'ALL' && topic.studyTarget !== target) return false;
     if (!selectedImportance.length) return false;
@@ -6288,7 +6290,7 @@ function applyFilters({ preserveCurrent = false } = {}) {
 
     const targetTexts = searchTargets.map(fieldName => normalizeSearchText(topic[fieldName] || ''));
     return searchTerms.some(term => targetTexts.some(text => text.includes(term)));
-  }).sort(compareTopics);
+  }).sort((a,b) => (Number(!isHomeTopic(a))-Number(!isHomeTopic(b))) || (relatedRank ? window.PERelatedStudyOrder.compare(relatedRank,a,b) : compareTopics(a,b)));
 
   if (!filteredTopics.length) {
     topicPage = 1;
@@ -15965,8 +15967,8 @@ if (typeof M6_DEV_ENABLED !== 'undefined' && M6_DEV_ENABLED) {
 <!-- Legacy cloud TTS is preserved in tts/natural-tts.js; not loaded by production. -->
 <script src="./tts/free-local/controller.js?v=20261202-4"></script>
 <script src="./learning-sync-v2.js?v=20261127-favorite-priority"></script>
-<script src="./study-planner-sync.js?v=20261202-approved-revision2"></script>
-<script src="./study-planner.js?v=20261202-approved-revision2"></script>
+<script src="./study-planner-sync.js?v=20261204-related-order"></script>
+<script src="./study-planner.js?v=20261204-related-order"></script>
 <script src="./personal-note-cloud.js"></script>
 <script src="./personal-note.js"></script>
 <script src="./text-highlight-core.js?v=20261126-1"></script>

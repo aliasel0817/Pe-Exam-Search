@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const source = fs.readFileSync(path.join(__dirname,'..','study-planner.js'),'utf8');
 const slice=(a,b)=>{const start=source.indexOf(a),end=source.indexOf(b,start+1);assert(start>=0&&end>start,a+' missing');return source.slice(start,end)};
+globalThis.PERelatedStudyOrder=require('../related-study-order.js');
 const api=new Function('today', [
   slice('function normalise(','function initUi()'),
   slice('function validIsoDate(','function csvToPlan('),

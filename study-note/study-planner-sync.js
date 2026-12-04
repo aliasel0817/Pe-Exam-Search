@@ -423,18 +423,20 @@ const APPROVED_REVISION_2=Object.freeze({
  to:'68800515ab3a6e72fe482807ab8b3ff498f996bb5f66560df0f7d8ef9bbe129b',
  revision:2
 });
+const APPROVED_RELATED_REVISION=Object.freeze({planId:"auto-mwykmu93-9r0ygc",from:"9c39b571a697bef02092222391fd2cbd8d0f419e3d1d71c28be3e93e871d0037",froms:Object.freeze(["33f8ab2d62388f52a4d1a3598526dd773a23a18368754b320b0a0203de6683df","68800515ab3a6e72fe482807ab8b3ff498f996bb5f66560df0f7d8ef9bbe129b","9c39b571a697bef02092222391fd2cbd8d0f419e3d1d71c28be3e93e871d0037"]),to:"a7594dfcd45acec17e8aec72aedb2a5b80e162e9b00ce52278004d4f91fd9632",revision:4});
 function approvedReplacement(summary){
- const p=testEnabled()?root.PE_PLANNER_TEST_APPROVED_REVISION:APPROVED_REVISION_2;
- return p&&activeSummary(summary)&&p.revision===2&&summary.activeRevision===2&&summary.activeHash===p.to&&
-  /^[a-f0-9]{64}$/.test(p.from)&&/^[a-f0-9]{64}$/.test(p.to)&&p.from!==p.to?p:null;
+ const p=testEnabled()?root.PE_PLANNER_TEST_APPROVED_REVISION:[APPROVED_RELATED_REVISION,APPROVED_REVISION_2].find(x=>x.revision===summary?.activeRevision&&x.to===summary.activeHash&&(!x.planId||x.planId===summary.planId));
+ return p&&activeSummary(summary)&&p.revision===summary.activeRevision&&summary.activeHash===p.to&&(!p.planId||p.planId===summary.planId)&&
+  /^[a-f0-9]{64}$/.test(p.from)&&/^[a-f0-9]{64}$/.test(p.to)&&p.from!==p.to&&(!p.froms||p.froms.every(h=>/^[a-f0-9]{64}$/.test(h)&&h!==p.to))?p:null;
 }
+function approvedKnown(policy,h){return h===policy.to||(policy.froms||[policy.from]).includes(h);}
 async function approvedPlanConflict(c,policy,safeOpIds){
  if(c.kind!=='plan')return false;
  const d=c.details||{};
- if(d.code==='LOCAL_PLAN_DIVERGED'&&d.localHash===policy.from&&d.remoteHash===policy.to)return true;
- if(d.code==='UNKNOWN_BASE'&&safeOpIds.has(c.operationId)&&d.remote?.activeHash===policy.to)return true;
+ if(d.code==='LOCAL_PLAN_DIVERGED'&&approvedKnown(policy,d.localHash)&&approvedKnown(policy,d.remoteHash)&&d.localHash!==d.remoteHash)return true;
+ if(d.code==='UNKNOWN_BASE'&&safeOpIds.has(c.operationId)&&approvedKnown(policy,d.remote?.activeHash))return true;
  if(c.reason==='PLAN_DIVERGENCE'&&c.local&&c.remote){
-  try{return await sha256(canonicalPlan(c.local))===policy.from&&await sha256(canonicalPlan(c.remote))===policy.to;}
+  try{const a=await sha256(canonicalPlan(c.local)),b=await sha256(canonicalPlan(c.remote));return a!==b&&approvedKnown(policy,a)&&approvedKnown(policy,b);}
   catch(_){return false;}
  }
  return false;
@@ -445,19 +447,19 @@ async function refreshApprovedRevision(db,transport,summary){
  const local=snapshot[STORES.plan].find(p=>p.id===id);
  if(!local)return 'missing';
  const localHash=await sha256(canonicalPlan(local));
- if(localHash!==policy.from&&localHash!==policy.to)return 'different';
+ if(!approvedKnown(policy,localHash))return 'different';
  const meta=new Map(snapshot[STORES.meta].map(x=>[x.key,x]));
  const prior=meta.get('plan:'+id),marker=meta.get('plan:new-share:'+id);
  const ops=snapshot[STORES.outbox].filter(o=>o.planId===id);
  const planOps=ops.filter(o=>o.kind==='plan');
  const planConflicts=snapshot[STORES.conflict].filter(c=>c.kind==='plan'&&conflictForPlan(c,id));
- if(localHash===policy.to&&!planOps.length&&!planConflicts.length&&prior?.hash===policy.to&&prior.revision===2)return 'same';
- if(holdApprovedMigration(meta.get('migration'))||prior&&(prior.revision>2||![policy.from,policy.to].includes(prior.hash)))return 'held';
+ if(localHash===policy.to&&!planOps.length&&!planConflicts.length&&prior?.hash===policy.to&&prior.revision===policy.revision)return 'same';
+ if(holdApprovedMigration(meta.get('migration'))||prior&&(prior.revision>policy.revision||!approvedKnown(policy,prior.hash)))return 'held';
  // Archive only exact obsolete schedule operations. An attempted operation is
  // safe to retire only when its CAS base precedes the already committed revision.
  for(const op of planOps){
   let hash;try{hash=await sha256(canonicalPlan(op.plan));}catch(_){return 'held';}
-  if(hash!==policy.from||op.attempted&&![0,1].includes(op.baseRevision))return 'held';
+  if(!approvedKnown(policy,hash)||op.attempted&&(!Number.isInteger(op.baseRevision)||op.baseRevision<0||op.baseRevision>=policy.revision))return 'held';
  }
  const safeOpIds=new Set(planOps.map(o=>o.id));
  if(marker&&!safeOpIds.has(marker.operationId))return 'held';
@@ -487,11 +489,11 @@ async function refreshApprovedRevision(db,transport,summary){
     !eq(currentMeta.get('migration'),meta.get('migration'))||holdApprovedMigration(currentMeta.get('migration'))){finish('held');return;}
    const obsoleteProgress=ops.filter(o=>o.kind==='progress'&&!assigned.has(o.key)&&o.state!=='conflict');
    tx.objectStore(STORES.backup).add({id:archiveId,state:'APPROVED_PLAN_REVISION_REFRESH',createdAt:now(),
-    planId:id,fromHash:localHash,toHash:policy.to,revision:2,plan:clone(local),prior:prior?clone(prior):null,
+    planId:id,fromHash:localHash,toHash:policy.to,revision:policy.revision,plan:clone(local),prior:prior?clone(prior):null,
     marker:marker?clone(marker):null,retiredPlanOperations:clone(planOps),retiredPlanConflicts:clone(planConflicts),
     heldProgressOperations:clone(obsoleteProgress)});
    ps.put(parsed);
-   ms.put({key:'plan:'+id,hash:policy.to,revision:2});
+   ms.put({key:'plan:'+id,hash:policy.to,revision:policy.revision});
    if(marker)ms.delete('plan:new-share:'+id);
    for(const op of planOps)qs.delete(op.id);
    for(const row of planConflicts)cs.delete(row.id);
