@@ -42,11 +42,11 @@ function initUi(){
  <details id="plannerManagement" class="planner-manager">
   <summary>학습계획 추가 · 진도 백업/복원 사용 안내</summary>
   <p id="plannerStorageExplanation" class="planner-local-info">신규 계획은 신뢰기기에서 자동 공유되며, 기존 기록의 병합·충돌은 전체 백업 및 최초 통합 승인 후 처리합니다. 오프라인에서 작성한 미전송 기록은 기기에 남으며, JSON 백업은 동기화와 별개의 안전장치입니다.</p>
-  <p class="planner-help">위의 <strong>계획 추가 · 진도 관리</strong> 버튼으로 이 영역을 여닫습니다. ① 신규 토픽 5회 편입 · ② 새 계획 자동 생성 · ③ CSV/JSON 등록 · ④ 진도 JSON 백업 · ⑤ 진도 복원 · ⑥ 최초 전체 백업·기기 간 통합을 각각 구분합니다. 일반 학습정보의 암기/미암기와 회독별 완료/다시보기 기록은 서로 다른 데이터입니다. MASTER 원문은 수정하지 않습니다.</p>
+  <p class="planner-help">위의 <strong>계획 추가 · 진도 관리</strong> 버튼으로 이 영역을 여닫습니다. ① 신규 토픽 연관 편입 · ② 새 계획 자동 생성 · ③ CSV/JSON 등록 · ④ 진도 JSON 백업 · ⑤ 진도 복원 · ⑥ 최초 전체 백업·기기 간 통합을 각각 구분합니다. 일반 학습정보의 암기/미암기와 회독별 완료/다시보기 기록은 서로 다른 데이터입니다. MASTER 원문은 수정하지 않습니다.</p>
 
   <section class="planner-manage-section" aria-labelledby="plannerExtendTitle">
     <h4 id="plannerExtendTitle">① 기존 계획에 신규 토픽 자동 편입</h4>
-    <p>최신 MASTER의 학습대상(Y) 중 계획에 없는 통합ID를 검색합니다. 학습 시작일만 직접 지정하며 5회 배정은 자동 분산됩니다. 기존 일정·학습기록은 보존됩니다. 먼저 상단 MASTER 갱신을 실행하세요.</p>
+    <p>최신 MASTER의 학습대상(Y) 중 계획에 없는 통합ID를 검색합니다. 학습 시작일을 지정하면 3회독 계획은 3회, 그 외 기존 계획은 5회 편입하며 연관 토픽과 가까운 날짜를 우선합니다. 기존 일정·학습기록은 보존됩니다. 먼저 상단 MASTER 갱신을 실행하세요.</p>
     <div class="planner-toolbar"><label for="plannerExtendStart">신규 학습 시작일</label><input id="plannerExtendStart" type="date"><button id="plannerExtendCheck" class="btn" type="button">신규 토픽 확인 · 배정 미리보기</button></div>
     <p id="plannerExtendPreview" class="planner-help" role="status" aria-live="polite"></p>
     <div class="planner-manager-actions"><button id="plannerExtendApply" type="button" class="btn primary" disabled>신규 토픽 편입 확정</button><button id="plannerPlanBackup" type="button" class="btn">선택 계획 JSON 백업</button></div>
@@ -209,8 +209,8 @@ function initUi(){
      if(!validIsoDate(start))throw Error('학습 시작 날짜를 정확히 선택하세요.');
      if(!pending.length){invalidateExtend();$('plannerExtendPreview').textContent='MASTER 학습대상(Y) 중 미편입 토픽이 없습니다.';return}
      const result=plannerExtendPlan(p,pending,start,topics);
-     pendingExtension={plan:result,previous:JSON.stringify(p),id:p.id,missingIds:pending.map(t=>t.topicId),masterSignature:plannerMasterSignature(topics)};
-     $('plannerExtendPreview').textContent='신규 학습대상 '+pending.length+'개 · 5회 자동 배정 '+(pending.length*5)+'건 · 시작 '+start+' · 토픽 예: '+pending.slice(0,4).map(t=>t.topicId+' '+t.topicName).join(', ');
+     pendingExtension={plan:result,previous:JSON.stringify(p),id:p.id,missingIds:pending.map(t=>t.topicId),masterSignature:plannerMasterSignature(topics),passes:plannerExtensionPasses(p)};
+     $('plannerExtendPreview').textContent='신규 학습대상 '+pending.length+'개 · '+pendingExtension.passes+'회 연관 배정 '+(pending.length*pendingExtension.passes)+'건 · 시작 '+start+' · 토픽 예: '+pending.slice(0,4).map(t=>t.topicId+' '+t.topicName).join(', ');
      $('plannerExtendApply').disabled=false;
    }catch(error){invalidateExtend();$('plannerExtendPreview').textContent='미리보기 실패: '+error.message}
  };
@@ -223,12 +223,12 @@ function initUi(){
      if(plannerMasterSignature(master)!==pending.masterSignature)throw Error('MASTER가 갱신되었습니다. 다시 확인하세요.');
      const missing=plannerMissingTopics(p,master).map(t=>t.topicId);
      if(missing.join('|')!==pending.missingIds.join('|'))throw Error('신규 토픽 목록이 변경되었습니다.');
-     if(!window.confirm('신규 토픽 '+missing.length+'개를 기존 계획에 각각 5회 자동 편입할까요? 기존 기록과 배정은 그대로 유지됩니다.'))return;
+     if(!window.confirm('신규 토픽 '+missing.length+'개를 기존 계획에 각각 '+pending.passes+'회 연관 편입할까요? 기존 기록과 배정은 그대로 유지됩니다.'))return;
      await plannerReplaceIfUnchanged(p.id,pending.previous,pending.plan);
      plans[plans.findIndex(x=>x.id===p.id)]=pending.plan;
      dayKey=$('plannerExtendStart').value;
      invalidateExtend();await render();
-     $('plannerNotice').textContent='신규 학습대상 '+missing.length+'개를 5회씩 편입했습니다. 원래 계획·진도·MASTER 원문은 보존했습니다.';
+     $('plannerNotice').textContent='신규 학습대상 '+missing.length+'개를 '+pending.passes+'회씩 편입했습니다. 원래 계획·진도·MASTER 원문은 보존했습니다.';
    }catch(error){invalidateExtend();$('plannerNotice').textContent='편입 실패: '+error.message}
  };
  $('plannerCreatePreviewBtn').onclick=()=>{
@@ -412,7 +412,7 @@ function plannerMasterTopics(){
 }
 function plannerMasterSignature(topics){
  // A refresh can change studyTarget and grouping even if total topic count is unchanged.
- return topics.map(t=>[t.topicId,t.studyTarget,t.categoryCode,t.domain].join(':')).sort().join('|');
+ return topics.map(t=>[t.topicId,t.studyTarget,t.categoryCode,t.domain,t.categoryName,t.topicName,t.relatedTopics].join(':')).sort().join('|');
 }
 function plannerMissingTopics(plan,topics){
  const planned=new Set(plan.days.flatMap(d=>d.ids));
@@ -442,32 +442,38 @@ function plannerGroupMatcher(plan,topics){
   return code||('NEW-'+String(topic.domain||'ETC').replace(/[^A-Za-z0-9_-]/g,'').slice(0,16));
  };
 }
+function plannerExtensionPasses(plan){return Number(plan.rounds)===3?3:5;}
 function plannerExtendPlan(plan,topics,start,master){
  if(!validIsoDate(start))throw Error('학습 시작일이 올바르지 않습니다.');
  const workdays=plan.days.map((d,i)=>({...d,ids:d.ids.slice(),groups:d.groups.slice(),index:i}));
  const allowed=workdays.filter(d=>d.date>=start&&Number.isInteger(d.round)&&d.round>=1);
- if(allowed.length<5)throw Error('선택일 이후 회독 학습일이 5일 미만입니다. 더 이른 시작일을 선택해 주세요.');
- const outGroups={...(plan.groups||{})},groupFor=plannerGroupMatcher(plan,master);
- const existing=new Set(plan.days.flatMap(d=>d.ids)),unique=new Set();
- const ordered=topics.slice().sort((a,b)=>a.topicId.localeCompare(b.topicId));
+ const passes=plannerExtensionPasses(plan);
+ if(allowed.length<passes)throw Error('선택일 이후 회독 학습일이 '+passes+'일 미만입니다. 더 이른 시작일을 선택해 주세요.');
+ const core=globalThis.PERelatedStudyOrder;if(!core)throw Error('연관 학습 모듈을 다시 불러오세요.');
+ const idx=core.index(master),outGroups={...(plan.groups||{})},groupFor=plannerGroupMatcher(plan,master);
+ const existing=new Set(plan.days.flatMap(d=>d.ids)),unique=new Set(),byId=new Map(master.map(t=>[t.topicId,t]));
+ const ordered=topics.slice().sort((a,b)=>core.compare(idx.rank,a,b));
+ const rounds=[...new Set(allowed.map(d=>d.round))];
  for(const topic of ordered){
   if(!/^T\d{4}$/.test(topic.topicId)||existing.has(topic.topicId)||unique.has(topic.topicId))throw Error('편입 토픽 ID가 중복되거나 잘못되었습니다.');
-  unique.add(topic.topicId);
-  const code=groupFor(topic);
-  if(!outGroups[code])outGroups[code]='신규 · '+(topic.domainName||topic.domain||'기타');
-  let previous=-1;
-  for(let pass=0;pass<5;pass++){
-   const ideal=pass*(allowed.length-1)/4;
-   const from=previous+1,to=allowed.length-(5-pass);
-   let best=-1,bestScore=Infinity;
+  unique.add(topic.topicId);const g=idx.groupFor.get(topic.topicId);let previous=-1;
+  for(let pass=0;pass<passes;pass++){
+   const ideal=pass*(allowed.length-1)/Math.max(1,passes-1),from=previous+1,to=allowed.length-(passes-pass);
+   const preferredRound=rounds.length===passes?rounds[pass]:null;
+   let best=-1,bestScore=Infinity,bestAnchor=-1;
    for(let i=from;i<=to;i++){
-    const d=allowed[i],score=Math.abs(i-ideal)*4+d.ids.length*.11;
-    if(score<bestScore){bestScore=score;best=i}
+    const d=allowed[i];let affinity=0,anchor=-1,dist=Infinity;
+    for(let j=0;j<d.ids.length;j++){const other=byId.get(d.ids[j]);if(!other)continue;const same=idx.groupFor.get(other.topicId)===g&&g?2:other.categoryCode===topic.categoryCode?1:0;const delta=Math.abs((idx.rank.get(other.topicId)??1e9)-(idx.rank.get(topic.topicId)??1e9));if(same>affinity||(same===affinity&&same>0&&delta<dist)){affinity=same;anchor=j;dist=delta;}}
+    const score=(preferredRound!=null&&d.round!==preferredRound?100000:0)-affinity*1000+Math.min(dist,100)/10+Math.abs(i-ideal)*4+d.ids.length*.11;
+    if(score<bestScore){bestScore=score;best=i;bestAnchor=anchor;}
    }
    if(best<0)throw Error('회독 날짜 배정이 불가능합니다.');
-   allowed[best].ids.push(topic.topicId);
-   allowed[best].groups.push(code);
-   previous=best;
+   const day=allowed[best];let code=groupFor(topic),at=day.ids.length;
+   if(bestAnchor>=0){const other=byId.get(day.ids[bestAnchor]);if(other&&g&&idx.groupFor.get(other.topicId)===g){code=day.groups[bestAnchor];at=bestAnchor+((idx.rank.get(other.topicId)??0)<(idx.rank.get(topic.topicId)??0)?1:0);}else if(g){code='NEW-R-'+topic.topicId;at=bestAnchor+1;}}
+   if(!outGroups[code])outGroups[code]=g?.label||'신규 · '+(topic.domainName||topic.domain||'기타');
+   // Insert at the end of the matching existing group, preserving every existing pair and relative order.
+   if(bestAnchor<0){const last=day.groups.lastIndexOf(code);if(last>=0)at=last+1;}
+   day.ids.splice(at,0,topic.topicId);day.groups.splice(at,0,code);previous=best;
   }
  }
  return normalise({...plan,groups:outGroups,days:workdays.map(({index,...d})=>d)});
@@ -498,19 +504,12 @@ function plannerCreateAutoPlan(options,master){
   round:i<activeDays?Math.floor(i*rounds/activeDays)+1:null,
   ids:[],groups:[]
  }));
- const groups={},sorted=chosen.slice().sort((a,b)=>String(a.categoryCode||'').localeCompare(String(b.categoryCode||''))||a.topicId.localeCompare(b.topicId));
- for(const t of sorted){
-  const g=String(t.categoryCode||('NEW-'+(t.domain||'ETC'))).replace(/[^A-Za-z0-9_.-]/g,'').slice(0,32)||'NEW-ETC';
-  groups[g]=t.categoryName||t.domainName||g;
- }
+ const core=globalThis.PERelatedStudyOrder;if(!core)throw Error('연관 학습 모듈을 다시 불러오세요.');
+ const groups={},idx=core.index(master);
  for(let r=1;r<=rounds;r++){
   const segment=days.filter(d=>d.round===r);
   if(!segment.length)throw Error('회독 학습일 배정이 잘못되었습니다.');
-  sorted.forEach((t,i)=>{
-   const g=String(t.categoryCode||('NEW-'+(t.domain||'ETC'))).replace(/[^A-Za-z0-9_.-]/g,'').slice(0,32)||'NEW-ETC';
-   const day=segment[(i+(r-1)*Math.floor(segment.length/2))%segment.length];
-   day.ids.push(t.topicId);day.groups.push(g);
-  });
+  core.allocate(segment,idx,chosen,groups);
  }
  const id='auto-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,8);
  return normalise({id,name:name.trim(),start,end,rounds,groups,days});
@@ -759,7 +758,7 @@ function loadStage6UxAddon(){
 }
 function loadSyntheticSyncAddon(){
  if(window.PEPlannerSyncClient){loadStage6UxAddon();loadStage5FirstMigrationAddon();plannerSyncStatus().catch(console.error);return;}
- const script=document.createElement('script');script.src='./study-planner-sync.js?v=20261202-approved-revision2';
+ const script=document.createElement('script');script.src='./study-planner-sync.js?v=20261204-related-order';
  script.async=true;
  script.onload=()=>{loadStage6UxAddon();loadStage5FirstMigrationAddon();plannerSyncStatus().catch(console.error);};
  script.onerror=()=>console.warn('Planner sync addon unavailable; existing local study planner remains usable.');

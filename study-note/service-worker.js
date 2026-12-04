@@ -1,5 +1,5 @@
 // Study planner additive rollout; keep existing shell caching semantics.
-const CACHE_NAME = 'pe-study-note-shell-v4-6-37-quiet-highlight-20261203';
+const CACHE_NAME = 'pe-study-note-shell-v4-6-38-related-order-20261204';
 const APP_SHELL = [
   './study-note.html',
   './tts/free-local/controller.js',
@@ -17,6 +17,7 @@ const APP_SHELL = [
   './assets/personal-note-answer-sheet-a4.svg',
   './manifest.webmanifest',
   './learning-sync-v2.js',
+  './related-study-order.js',
   './study-planner.js',
   './study-planner-sync.js',
   './study-planner-sync-ux.js',
