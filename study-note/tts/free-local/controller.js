@@ -255,7 +255,8 @@
       ...pauseOptions(migrated?{}:raw),
       voice:!migrated && voiceIds.includes(raw.voice) ? raw.voice : 'default',
       rate:[0.85,1,1.15,1.25].includes(Number(raw.rate)) ? Number(raw.rate) : 1,
-      mode:raw.mode === 'continuous' ? 'continuous' : 'one',
+      // Default to continuous, retaining the explicit choice made with the new toggle.
+      continuousModeVersion:1, mode:raw.continuousModeVersion===1&&raw.mode==='one' ? 'one' : 'continuous',
       repeat:raw.repeat === 2 ? 2 : 1, gap:[0,3,5].includes(Number(raw.gap)) ? Number(raw.gap) : 3,
       fields:Object.fromEntries(FIELDS.slice(1).map(([k])=>[k,raw.fields?.[k] === true]))
     };
@@ -295,7 +296,10 @@
       b.id='freeTtsOptionsBtn'; b.type='button'; b.className='btn';
       b.textContent='음성 선택 ▾'; b.setAttribute('aria-haspopup','dialog');
       b.setAttribute('aria-controls','freeTtsPanel'); b.setAttribute('aria-expanded','false');
-      this.repeatBtn.after(b); this.optionsBtn=b;
+      const continuous=document.createElement('button');
+      continuous.id='freeTtsContinuousBtn'; continuous.type='button'; continuous.className='btn tts-repeat-btn';
+      this.repeatBtn.after(continuous); this.continuousBtn=continuous;
+      continuous.after(b); this.optionsBtn=b;
       const p=document.createElement('dialog');
       p.id='freeTtsPanel'; p.setAttribute('aria-label','무료 음성 옵션');
       p.style.cssText='box-sizing:border-box;width:min(430px,calc(100vw - 24px));max-height:calc(100dvh - 24px);overflow:auto;border:1px solid #cbd5e1;border-radius:12px;padding:16px;color:#0f172a;background:#fff;z-index:10000';
@@ -330,6 +334,10 @@
     changed(){if(this.playing)this.stop('음성 옵션을 변경하여 재생을 중지했습니다.');this.save();this.syncOptions();this.update();}
     bind(){
       this.optionsBtn.addEventListener('click',()=>this.open());
+      this.continuousBtn.addEventListener('click',()=>{
+        this.settings.mode=this.settings.mode==='continuous'?'one':'continuous';
+        this.changed(); this.update(this.settings.mode==='continuous'?'현재 검색결과 순서로 연속 듣기':'현재 토픽만 듣기');
+      });
       $('freeTtsClose').addEventListener('click',()=>this.close());
       this.panel.addEventListener('close',()=>{this.optionsBtn.setAttribute('aria-expanded','false');this.toggleBtn.setAttribute('aria-expanded','false');});
       let timer, long=false, x=0,y=0;
@@ -353,7 +361,7 @@
     }
     sync(topic){
       const visible=eligible(topic);
-      for(const el of [this.toggleBtn,this.repeatBtn,this.optionsBtn,this.status])el.classList.toggle('hidden',!visible);
+      for(const el of [this.toggleBtn,this.repeatBtn,this.continuousBtn,this.optionsBtn,this.status])el.classList.toggle('hidden',!visible);
       if(!visible)this.close();
     }
     update(message){
@@ -364,6 +372,9 @@
       this.repeatBtn.textContent='↻ '+this.settings.repeat+'회';
       this.repeatBtn.setAttribute('aria-pressed',String(this.settings.repeat===2));
       this.repeatBtn.setAttribute('aria-label','토픽당 '+this.settings.repeat+'회 읽기, 누르면 전환');
+      this.continuousBtn.textContent=this.settings.mode==='continuous'?'연속 ON':'연속 OFF';
+      this.continuousBtn.setAttribute('aria-pressed',String(this.settings.mode==='continuous'));
+      this.continuousBtn.setAttribute('aria-label',this.settings.mode==='continuous'?'검색결과 연속 듣기 켜짐, 누르면 끄기':'현재 토픽만 듣기, 누르면 연속 듣기');
       this.optionsBtn.textContent=(this.settings.voice==='default'?'기본 음성':'AI '+this.settings.voice)+' ▾';
       if(message!==undefined)this.status.textContent=message;
       else if(!this.playing)this.status.textContent='무료 음성 대기 중';

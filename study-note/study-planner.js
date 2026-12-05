@@ -609,6 +609,15 @@ async function render(refreshPlans=false){
  $('plannerGroups').innerHTML=[...byGroup.entries()].map(([g,rows])=>'<details open class="planner-group"><summary>'+esc(g)+' · '+esc(p.groups?.[g]||g)+' (이 페이지 '+rows.length+'개 / 해당 그룹 '+groupCounts.get(g)+'개)</summary>'+rows.map(r=>'<button class="planner-topic" data-plan-topic="'+esc(r.id)+'" type="button"><span>'+esc(r.name)+'<small>'+esc(r.id)+(r.missing?' · MASTER에 없음':'')+'</small></span><span>'+({done:'완료',miss:'다시보기',todo:'미학습'}[r.status])+'</span></button>').join('')+'</details>').join('')||'<p>조건에 맞는 토픽이 없습니다.</p>';
  $('plannerGroups').querySelectorAll('[data-plan-topic]').forEach(btn=>btn.onclick=()=>{let id=btn.dataset.planTopic;context={planId:active,date:d.date,topicId:id};if(!(typeof allTopics!=='undefined'&&allTopics.some(t=>t.topicId===id))){alert('MASTER에 없는 토픽입니다: '+id);return}navigateToLearningTopic(id)});
 }
+// Read the same persisted plans as the existing dashboard; no duplicate plan store.
+async function searchSnapshot(){
+ if(!loaded)await load();
+ const saved=await all(PLAN);
+ return {active:localStorage.getItem(PREF)||active,plans:saved.map(plan=>({
+  id:plan.id,name:plan.name||plan.id,
+  days:plan.days.map(day=>({date:day.date,round:day.round,ids:day.ids.slice()}))
+ }))};
+}
 function captureContext(topicId){
  if(!loaded)return null;
  return context?.topicId===topicId?{...context}:{planId:active,date:today(),topicId};
@@ -616,7 +625,7 @@ function captureContext(topicId){
 async function record(topicId,result,captured=null){
  if(!loaded)await load();
  const selected=captured?.topicId===topicId?captured:captureContext(topicId);
- const plan=plans.find(p=>p.id===selected.planId);
+ const plan=(await all(PLAN)).find(p=>p.id===selected.planId);
  const day=plan?.days.find(d=>d.date===selected.date);
  if(!day?.ids.includes(topicId))return;
  const key=selected.planId+'|'+selected.date+'|'+topicId;
@@ -764,6 +773,6 @@ function loadSyntheticSyncAddon(){
  script.onerror=()=>console.warn('Planner sync addon unavailable; existing local study planner remains usable.');
  document.head.appendChild(script);
 }
-window.StudyPlanner={render:()=>render(true),record,captureContext,sync:plannerSync,syncStatus:plannerSyncStatus,connectServer:connectProductionPlannerTransport};
+window.StudyPlanner={render:()=>render(true),record,captureContext,searchSnapshot,sync:plannerSync,syncStatus:plannerSyncStatus,connectServer:connectProductionPlannerTransport};
 window.addEventListener('DOMContentLoaded',()=>{initUi();load().catch(console.error);loadSyntheticSyncAddon();});
 })();
