@@ -355,6 +355,10 @@ button { -webkit-tap-highlight-color: transparent; }
 
 .detail-toolbar-right { display: flex; align-items: center; gap: 7px; }
 .detail-manage-btn { display: none; }
+.mobile-topic-menu-icon { display: none; }
+.topic-action-menu-card { width: min(420px, 100%); max-height: calc(100dvh - 36px); overflow-y: auto; }
+.topic-action-menu-buttons { display: grid; gap: 10px; margin-top: 16px; }
+.topic-action-menu-buttons .btn { min-height: 44px; justify-content: flex-start; text-align: left; }
 
 .manage-card {
   width: min(900px, 100%);
@@ -571,7 +575,7 @@ button { -webkit-tap-highlight-color: transparent; }
 }
 
 @media (max-width: 760px) {
-  .detail-manage-btn { display: inline-flex; }
+  /* Mobile topic management is combined with settings in the top-bar pencil. */
   .manage-card {
     width: 100%;
     max-height: 94dvh;
@@ -814,6 +818,8 @@ button { -webkit-tap-highlight-color: transparent; }
   .top-actions { flex: 0 0 auto; gap: 6px; }
   .top-actions .btn:not(.primary) { display: none; }
   .top-actions #settingsBtn { display: inline-flex; }
+  .top-actions #settingsBtn .settings-gear-icon { display: none; }
+  .top-actions #settingsBtn .mobile-topic-menu-icon { display: inline; font-size: 1.2rem; }
   .top-actions #refreshBtn,
   .top-actions #settingsBtn {
     width: 40px;
@@ -2283,7 +2289,7 @@ button { -webkit-tap-highlight-color: transparent; }
         <button id="refreshBtn" class="btn primary" type="button" aria-label="MASTER 갱신">⟳ <span class="top-action-label">MASTER 갱신</span></button>
         <button id="learningBtn" class="btn" type="button">▣ 학습</button>
         <button id="manageBtn" class="btn" type="button">✎ 관리</button>
-        <button id="settingsBtn" class="btn" type="button" aria-label="설정">⚙ <span class="top-action-label">설정</span></button>
+        <button id="settingsBtn" class="btn" type="button" aria-label="설정" aria-haspopup="dialog" aria-controls="settingsModal"><span class="settings-gear-icon" aria-hidden="true">⚙</span><span class="mobile-topic-menu-icon" aria-hidden="true">✎</span> <span class="top-action-label">설정</span></button>
       </div>
     </header>
 
@@ -2582,6 +2588,23 @@ button { -webkit-tap-highlight-color: transparent; }
       </div>
       <button id="navToggleBtn" class="nav-toggle-btn" type="button" aria-controls="bottomNavActions" aria-expanded="true" aria-label="토픽 이동 버튼 숨기기" title="토픽 이동 버튼 숨기기"><span class="nav-toggle-icon" aria-hidden="true">›</span></button>
     </nav>
+  </div>
+
+  <div id="topicActionMenuModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="topicActionMenuTitle">
+    <div class="modal-card topic-action-menu-card">
+      <div class="modal-head">
+        <div>
+          <h2 id="topicActionMenuTitle">토픽 관리 및 설정</h2>
+          <p id="topicActionMenuSecurityHint" class="muted">토픽 수정·등록에는 관리 인증이 필요합니다.</p>
+        </div>
+        <button id="closeTopicActionMenuBtn" class="icon-btn" type="button" aria-label="관리 메뉴 닫기">✕</button>
+      </div>
+      <div class="topic-action-menu-buttons">
+        <button id="topicActionEditBtn" class="btn" type="button">✎ 현재 토픽 수정</button>
+        <button id="topicActionAddBtn" class="btn" type="button">＋ 새 토픽 등록</button>
+        <button id="topicActionSettingsBtn" class="btn" type="button">⚙ 학습노트 설정</button>
+      </div>
+    </div>
   </div>
 
   <div id="settingsModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
@@ -4650,7 +4673,7 @@ function compareTopics(a, b) {
 
 // Study Note application
 
-const APP_VERSION = '4.6.40-search-modes-audio';
+const APP_VERSION = '4.6.41-mobile-topic-menu';
 const HOME_TOPIC_ID = 'T0000';
 const QUESTION_LIST_URL = '../list.xlsx';
 const QUESTION_XLSX_LIBRARY_URL = 'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js';
@@ -5134,7 +5157,7 @@ function bindElements() {
     'questionSearchBtn','detailLearningBtn','detailManageBtn','detailTopicId','detailDomain','detailCategoryCode','detailTopicOrder','detailImportance','detailStudyTarget','detailCounter',
     'detailCategory','detailTitle','detailDomainName','detailConcept','detailBackground','detailNecessity','detailFeatures','detailTechnicalComponents','detailKeywords','detailMnemonic','detailRelated','detailReferencePdfStatus','detailSubnotePdfCount','detailTextbookPdfCount','openSubnotePdfBtn','openTextbookPdfBtn','detailImageCount','detailPdfCount','openImagesBtn','openPdfsBtn',
     'detailSubnotePages','detailTextbookPages','detailStatus','detailSourceDomain','detailExclusionReason','detailNotes',
-    'settingsModal','closeSettingsBtn','apiUrlInput','settingsSecurityStatus','openSecurityBtn','settingsTopicCount','settingsLastSync','settingsAppVersion',
+    'topicActionMenuModal','closeTopicActionMenuBtn','topicActionMenuSecurityHint','topicActionEditBtn','topicActionAddBtn','topicActionSettingsBtn','settingsModal','closeSettingsBtn','apiUrlInput','settingsSecurityStatus','openSecurityBtn','settingsTopicCount','settingsLastSync','settingsAppVersion',
     'testApiBtn','saveSettingsBtn','securityModal','closeSecurityBtn','securityCloseBottomBtn','securityCurrentStatus','securityCurrentDevice','securitySessionExpires','securityRegistrationSection','securityDeviceNameInput','securityRecoveryPinInput','securityRegistrationHint','securityGoogleRegisterBtn','securityRecoveryBtn','securityCheckApprovalBtn','securityRegistrationMessage','securityDevicesSection','securityRefreshDevicesBtn','securityDeviceStatusFilter','securityDeviceList','manageModal','closeManageBtn',/* R13_MANAGE_SCROLL_IDS */'manageJumpTopBtn','manageJumpBottomBtn','manageQuickToggleBtn','manageQuickArrows','manageScrollBody','editModeBtn','addModeBtn','manageForm','manageTopicId','manageCategory','manageAddCategoryBtn','manageNewCategoryPanel','manageNewCategoryDomain','manageNewCategoryName','manageNewCategoryCodePreview','manageNewCategoryCancelBtn','manageNewCategoryApplyBtn','manageImportance','manageStudyTarget','manageTopicName','manageConcept','manageBackground','manageNecessity','manageFeatures','manageTechnicalComponents','manageKeywords','manageMnemonic','manageRelated','manageSubnotePages','manageTextbookPages','manageSubnotePageKey','manageSubnotePageNumbers','manageSubnotePageAddBtn','manageSubnotePageList','manageTextbookPageKey','manageTextbookPageNumbers','manageTextbookPageAddBtn','manageTextbookPageList','manageSubnoteNewMaterialPanel','manageSubnoteMaterialType','manageSubnoteMaterialBaseKey','manageSubnoteMaterialPageWrap','manageSubnoteMaterialPageLabel','manageSubnoteMaterialPageNumber','manageSubnoteMaterialPositionWrap','manageSubnoteMaterialPosition','manageSubnoteMaterialPageKeyOverride','manageSubnoteMaterialFile','manageSubnoteMaterialPlan','manageSubnoteMaterialPrepareBtn','manageTextbookNewMaterialPanel','manageTextbookMaterialType','manageTextbookMaterialBaseKey','manageTextbookMaterialPageWrap','manageTextbookMaterialPageLabel','manageTextbookMaterialPageNumber','manageTextbookMaterialPositionWrap','manageTextbookMaterialPosition','manageTextbookMaterialPageKeyOverride','manageTextbookMaterialFile','manageTextbookMaterialPlan','manageTextbookMaterialPrepareBtn','manageStatus','manageExclusionReason','manageNotes','manageImageFiles','managePdfFiles','manageImageAttachments','managePdfAttachments','manageAttachmentHint','manageCategoryHint','manageReferencePdfHint','deactivateTopicBtn','cancelManageBtn','saveTopicBtn','questionSearchModal','questionSearchTitle','questionSearchInput','questionSearchResults','questionSearchStatus','questionSearchCacheStatus','questionSearchPager','refreshQuestionListBtn','closeQuestionSearchBtn','imageViewerModal','imageViewerTitle','imageViewerTopicName','imageViewerSubtitle','imageViewerZoomOutBtn','imageViewerZoomLabel','imageViewerZoomInBtn','imageViewerZoomFitBtn','closeImageViewerBtn','closeImageViewerBottomBtn','imageViewerBody','mediaViewerModal','mediaViewerTitle','mediaViewerTopicName','mediaViewerSubtitle','pdfViewerCounter','pdfPageCounter','attachmentPdfCompactPrevBtn','attachmentPdfCompactNextBtn','closeMediaViewerBtn','closeMediaViewerBottomBtn','mediaViewerBody','referencePdfViewerModal','referencePdfViewerTitle','referencePdfViewerTopicName','referencePdfViewerSubtitle','closeReferencePdfViewerBtn','closeReferencePdfViewerBottomBtn','referencePdfPrevBtn','referencePdfNextBtn','referencePdfCompactPrevBtn','referencePdfCompactNextBtn','referencePdfPageSelect','referencePdfSequentialPrevBtn','referencePdfSequentialNextBtn','referencePdfSequentialLabel','referencePdfCounter','referencePdfOpenDriveLink','referencePdfFrameWrap','referencePdfZoomOutBtn','referencePdfZoomLabel','referencePdfZoomInBtn','referencePdfZoomFitBtn','favoriteBtn','rememberBtn','missBtn','recallToggleBtn','learningSummary','personalMemoInput','memoStatus','saveMemoBtn','learningModal','closeLearningBtn','resetCurrentLearningBtn','resetFavoritesBtn','resetAllLearningBtn','syncLearningBtn','statTarget','statStudied','statMemorized','statMissed','statFavorite','statToday','learningProgressFill','learningProgressLabel','learningList','learningPager','learningPrevPageBtn','learningNextPageBtn','learningPageInput','learningTotalPages','learningPageRange','learningSyncLabel','loadingOverlay','loadingMessage','toast'
   ];
   for (const id of ids) els[id] = document.getElementById(id);
@@ -5265,11 +5288,36 @@ function bindEvents() {
   window.addEventListener('keyup', handleAnnotationShortcutKeyUp, { capture: true });
   els.refreshBtn.addEventListener('click', refreshMaster);
   els.emptyRefreshBtn.addEventListener('click', refreshMaster);
-  els.settingsBtn.addEventListener('click', openSettings);
+  const mobileTopicMenuMedia = window.matchMedia('(max-width: 760px)');
+  const updateSettingsEntryAccessibility = () => {
+    const mobile = mobileTopicMenuMedia.matches;
+    els.settingsBtn.setAttribute('aria-label', mobile ? '토픽 관리 및 설정' : '설정');
+    els.settingsBtn.setAttribute('aria-controls', mobile ? 'topicActionMenuModal' : 'settingsModal');
+  };
+  updateSettingsEntryAccessibility();
+  if (mobileTopicMenuMedia.addEventListener) mobileTopicMenuMedia.addEventListener('change', updateSettingsEntryAccessibility);
+  else mobileTopicMenuMedia.addListener(updateSettingsEntryAccessibility);
+  els.settingsBtn.addEventListener('click', () => mobileTopicMenuMedia.matches ? openTopicActionMenu() : openSettings());
+  els.closeTopicActionMenuBtn.addEventListener('click', () => closeTopicActionMenu());
+  els.topicActionMenuModal.addEventListener('click', event => {
+    if (event.target === els.topicActionMenuModal) closeTopicActionMenu();
+  });
+  els.topicActionEditBtn.addEventListener('click', () => {
+    closeTopicActionMenu(false);
+    openManage('edit');
+  });
+  els.topicActionAddBtn.addEventListener('click', () => {
+    closeTopicActionMenu(false);
+    openManage('add');
+  });
+  els.topicActionSettingsBtn.addEventListener('click', () => {
+    closeTopicActionMenu(false);
+    openSettings();
+  });
   els.learningBtn.addEventListener('click', openLearningDashboard);
   els.detailLearningBtn.addEventListener('click', openLearningDashboard);
   els.manageBtn.addEventListener('click', () => openManage('edit'));
-  els.detailManageBtn.addEventListener('click', () => openManage('edit'));
+  els.detailManageBtn.addEventListener('click', openTopicActionMenu);
   els.questionSearchBtn.addEventListener('click', openQuestionSearch);
   els.closeQuestionSearchBtn.addEventListener('click', closeQuestionSearch);
   els.refreshQuestionListBtn.addEventListener('click', refreshQuestionList);
@@ -5502,6 +5550,11 @@ function bindEvents() {
     if (event.key === 'Escape') {
       closeSearchTargetMenu();
       closeImportanceMenu();
+      if (!els.topicActionMenuModal.classList.contains('hidden')) {
+        event.preventDefault();
+        closeTopicActionMenu();
+        return;
+      }
 
       // 문제 검색/첨부자료 뷰어/토픽 관리 팝업은 ESC로 닫지 않는다. 명시적인 닫기 버튼만 사용한다.
       if (!els.questionSearchModal.classList.contains('hidden')) {
@@ -5538,6 +5591,7 @@ function bindEvents() {
     );
 
     const overlayOpen =
+      !els.topicActionMenuModal.classList.contains('hidden') ||
       !els.questionSearchModal.classList.contains('hidden') ||
       !els.settingsModal.classList.contains('hidden') ||
       !els.manageModal.classList.contains('hidden') ||
@@ -5591,6 +5645,19 @@ function updateNetworkStatus() {
 
 function getApiUrl() {
   return normalizeApiUrl(localStorage.getItem(API_URL_KEY) || DEFAULT_API_URL);
+}
+
+function openTopicActionMenu() {
+  els.topicActionEditBtn.disabled = !currentTopicId || !allTopics.some(topic => topic.topicId === currentTopicId) || manageOpenInFlight;
+  els.topicActionAddBtn.disabled = !allTopics.length || manageOpenInFlight;
+  els.topicActionMenuSecurityHint.hidden = hasActiveSecuritySession();
+  els.topicActionMenuModal.classList.remove('hidden');
+  els.closeTopicActionMenuBtn.focus();
+}
+
+function closeTopicActionMenu(restoreFocus = true) {
+  els.topicActionMenuModal.classList.add('hidden');
+  if (restoreFocus) els.settingsBtn.focus();
 }
 
 function openSettings() {
