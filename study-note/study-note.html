@@ -1867,6 +1867,37 @@ button { -webkit-tap-highlight-color: transparent; }
 }
 
 
+
+/* Main search modes: pinned selector and independently scrollable filters/results. */
+#sidebar .filter-panel { display:flex; flex-direction:column; min-height:0; overflow:hidden; }
+#sidebar .filter-panel:not(.sidebar-section-collapsed) { flex:0 1 auto; max-height:min(47%, 480px); overflow:hidden; }
+#sidebar .filter-panel > .section-title-row, #sidebar .search-mode-tabs, #sidebar .sticky-list-title,
+#sidebar .sidebar-head, #sidebar .topic-pager { flex:0 0 auto; }
+#sidebar .search-mode-tabs { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:5px; margin:9px 0 3px; }
+#sidebar .search-mode-tabs .btn { min-width:0; padding:7px 3px; font-size:.79rem; white-space:nowrap; min-height:38px; }
+#sidebar .search-mode-tabs .btn[aria-pressed="true"] { color:#fff; background:#2563eb; border-color:#2563eb; font-weight:700; }
+#sidebar .sidebar-filter-body { flex:0 1 auto; min-height:0; overflow-y:auto; overscroll-behavior:contain; -webkit-overflow-scrolling:touch; padding-right:2px; }
+#sidebar .list-panel:not(.sidebar-section-collapsed) { flex:1 1 0; min-height:0; overflow:hidden; }
+#sidebar .topic-list { flex:1 1 0; min-height:0; overflow-y:auto; overscroll-behavior:contain; -webkit-overflow-scrolling:touch; }
+#sidebar .sidebar-plan-fields { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:8px; }
+#sidebar .sidebar-plan-fields .field { min-width:0; padding:0 6px; font-size:.83rem; }
+#sidebar .sidebar-plan-fields input[type="date"] { min-width:0; max-width:100%; }
+#sidebar .sidebar-plan-nav { display:flex; align-items:center; justify-content:space-between; gap:5px; margin:9px 0 3px; }
+#sidebar .sidebar-plan-nav .btn { min-height:32px; padding:4px 8px; font-size:.78rem; }
+#sidebar .sidebar-plan-status { margin:5px 0; color:var(--text); opacity:.78; font-size:.75rem; overflow-wrap:anywhere; }
+#sidebar[data-search-mode="favorite"] .sidebar-filter-body { display:none!important; }
+#sidebar[data-search-mode="favorite"] .filter-panel { flex:0 0 auto; }
+#sidebar[data-search-mode="favorite"] .sidebar-section-toggle:disabled { opacity:1; cursor:default; }
+#sidebar[data-search-mode="favorite"] .filter-panel .sidebar-section-toggle span { display:none; }
+#sidebar .plan-result-number { margin-right:6px; font-size:.76em; font-weight:400; opacity:.7; }
+@media (max-width:1280px) {
+  #sidebar .filter-panel:not(.sidebar-section-collapsed) { max-height:min(44%, 385px); }
+}
+@media (max-width:760px) {
+  #sidebar .search-mode-tabs .btn { min-height:40px; }
+  #sidebar .filter-panel:not(.sidebar-section-collapsed) { max-height:min(43%, 380px); }
+}
+
 /* Image attachments only: place zoom/fold and Close in a shared bottom row. */
 .image-viewer-card > .media-viewer-actions {
   display: flex;
@@ -2263,7 +2294,7 @@ button { -webkit-tap-highlight-color: transparent; }
     </header>
 
     <div class="workspace">
-      <aside id="sidebar" class="sidebar" aria-label="토픽 검색 및 목록">
+      <aside id="sidebar" class="sidebar" data-search-mode="all" aria-label="토픽 검색 및 목록">
         <div class="sidebar-head mobile-only">
           <strong>검색 · 토픽 목록</strong>
           <button id="closeSidebarBtn" class="icon-btn" type="button" aria-label="닫기">✕</button>
@@ -2275,6 +2306,12 @@ button { -webkit-tap-highlight-color: transparent; }
             <button id="resetBtn" class="text-btn" type="button">초기화</button>
           </div>
 
+          <div id="sidebarSearchModes" class="search-mode-tabs" role="group" aria-label="검색 유형">
+            <button class="btn" type="button" data-sidebar-search-mode="all" aria-pressed="true">☷ 전체</button>
+            <button class="btn" type="button" data-sidebar-search-mode="plan" aria-pressed="false">▣ 학습계획</button>
+            <button class="btn" type="button" data-sidebar-search-mode="favorite" aria-pressed="false">☆ 즐겨찾기</button>
+          </div>
+          <div id="sidebarAllFilters">
           <div class="field-label" id="searchInputLabel">검색어</div>
           <div id="searchInput" class="field topic-search-editor" role="searchbox" aria-labelledby="searchInputLabel" aria-multiline="false" aria-placeholder="예: 검색어1;검색어2" data-placeholder="예: 검색어1;검색어2" data-empty="true" contenteditable="plaintext-only" spellcheck="false" tabindex="0"></div>
           <p class="search-help">여러 검색어는 세미콜론(;)으로 구분하면 OR 조건으로 조회합니다.</p>
@@ -2331,6 +2368,23 @@ button { -webkit-tap-highlight-color: transparent; }
                 <option value="ALL">전체</option>
               </select>
             </div>
+          </div>
+          </div>
+          <div id="sidebarPlanFilters" class="hidden">
+            <div class="sidebar-plan-fields">
+              <div><label class="field-label" for="sidebarPlanSelect">학습계획 선택</label>
+                <select id="sidebarPlanSelect" class="field" disabled aria-label="학습계획 선택"></select>
+              </div>
+              <div><label class="field-label" for="sidebarPlanDate">학습일자</label>
+                <input id="sidebarPlanDate" class="field" type="date" aria-label="학습일자">
+              </div>
+            </div>
+            <div class="sidebar-plan-nav">
+              <button id="sidebarPlanPrev" class="btn" type="button">‹ 이전일</button>
+              <button id="sidebarPlanToday" class="btn" type="button">오늘</button>
+              <button id="sidebarPlanNext" class="btn" type="button">다음일 ›</button>
+            </div>
+            <p id="sidebarPlanStatus" class="sidebar-plan-status" role="status" aria-live="polite"></p>
           </div>
         </section>
 
@@ -4619,7 +4673,7 @@ function compareTopics(a, b) {
 
 // Study Note application
 
-const APP_VERSION = '4.6.39-mobile-topic-menu';
+const APP_VERSION = '4.6.41-mobile-topic-menu';
 const HOME_TOPIC_ID = 'T0000';
 const QUESTION_LIST_URL = '../list.xlsx';
 const QUESTION_XLSX_LIBRARY_URL = 'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js';
@@ -4654,6 +4708,10 @@ let db;
 let dbReadyPromise = null;
 let allTopics = [];
 let filteredTopics = [];
+// Search-only UI state, using the existing plan and learning state stores.
+let sidebarSearchMode = 'all';
+let sidebarPlanSnapshot = null, sidebarPlanId = '', sidebarPlanDate = '';
+let sidebarPlanRequest = 0, sidebarPlanLoading = false, sidebarPlanError = false;
 let topicPage = 1;
 let topicPageSize = Number(localStorage.getItem(TOPIC_PAGE_SIZE_KEY)) || DEFAULT_TOPIC_PAGE_SIZE;
 if (![30, 50, 100].includes(topicPageSize)) topicPageSize = DEFAULT_TOPIC_PAGE_SIZE;
@@ -4999,7 +5057,10 @@ async function init() {
     setLearningSyncPhase('오프라인 · 변경 내용은 기기에 보관');
   });
   window.addEventListener('focus', () => scheduleLearningAutoSync('화면 복귀', 1000));
-  window.addEventListener('pe-planner-sync-changed',()=>scheduleLearningAutoSync('학습계획 변경 저장',900));
+  window.addEventListener('pe-planner-sync-changed',()=>{
+    scheduleLearningAutoSync('학습계획 변경 저장',900);
+    if (sidebarSearchMode === 'plan') void refreshSidebarPlans();
+  });
   setInterval(() => {
     if (!document.hidden && els.learningModal && !els.learningModal.classList.contains('hidden')) {
       scheduleLearningAutoSync('학습현황 최신 정보 확인', 0);
@@ -5191,7 +5252,9 @@ function bindSidebarFoldControls() {
     if (kind === 'search-filter') {
       const body = document.createElement('div');
       body.className = 'sidebar-filter-body';
-      while (header.nextSibling) body.appendChild(header.nextSibling);
+      const modes = section.querySelector('#sidebarSearchModes');
+      const anchor = modes || header;
+      while (anchor.nextSibling) body.appendChild(anchor.nextSibling);
       section.appendChild(body);
     }
     const key = 'peStudyNote.sidebarFold.' + kind + '.v1';
@@ -5217,6 +5280,7 @@ function bindSidebarFoldControls() {
 
 function bindEvents() {
   bindSidebarFoldControls();
+  bindSidebarSearchModes();
   bindViewerLayoutControls();
   bindAnnotationToolbarEvents();
   bindAnnotationStudyNavEvents();
@@ -6336,8 +6400,157 @@ function resetFilters({ render = true } = {}) {
   if (render) applyFilters();
 }
 
+function sidebarTodayKey() {
+  const parts = new Intl.DateTimeFormat('en-CA', {timeZone:'Asia/Seoul', year:'numeric', month:'2-digit', day:'2-digit'}).formatToParts(new Date());
+  const get = name => parts.find(part => part.type === name)?.value;
+  return get('year') + '-' + get('month') + '-' + get('day');
+}
+function bindSidebarSearchModes() {
+  const modes = document.getElementById('sidebarSearchModes');
+  if (!modes || modes.dataset.bound) return;
+  modes.dataset.bound = '1';
+  sidebarPlanDate = sidebarTodayKey();
+  document.getElementById('sidebarPlanDate').value = sidebarPlanDate;
+  modes.querySelectorAll('[data-sidebar-search-mode]').forEach(button =>
+    button.addEventListener('click', () => setSidebarSearchMode(button.dataset.sidebarSearchMode)));
+  document.getElementById('sidebarPlanSelect').addEventListener('change', event => {
+    sidebarPlanId = event.target.value;
+    topicPage = 1; applyFilters(); els.topicList.scrollTop = 0;
+  });
+  document.getElementById('sidebarPlanDate').addEventListener('change', event => {
+    if (!event.target.value) event.target.value = sidebarPlanDate || sidebarTodayKey();
+    setSidebarPlanDate(event.target.value);
+  });
+  document.getElementById('sidebarPlanPrev').addEventListener('click', () => moveSidebarPlanDate(-1));
+  document.getElementById('sidebarPlanToday').addEventListener('click', () => setSidebarPlanDate(sidebarTodayKey()));
+  document.getElementById('sidebarPlanNext').addEventListener('click', () => moveSidebarPlanDate(1));
+  updateSidebarSearchModeUi();
+}
+function updateSidebarSearchModeUi({ expand = false } = {}) {
+  const sidebar = document.getElementById('sidebar');
+  if (!sidebar) return;
+  sidebar.dataset.searchMode = sidebarSearchMode;
+  sidebar.querySelectorAll('[data-sidebar-search-mode]').forEach(button =>
+    button.setAttribute('aria-pressed', String(button.dataset.sidebarSearchMode === sidebarSearchMode)));
+  document.getElementById('sidebarAllFilters')?.classList.toggle('hidden', sidebarSearchMode !== 'all');
+  document.getElementById('sidebarPlanFilters')?.classList.toggle('hidden', sidebarSearchMode !== 'plan');
+  document.getElementById('resetBtn')?.classList.toggle('hidden', sidebarSearchMode !== 'all');
+  const section = sidebar.querySelector('.filter-panel');
+  const toggle = section?.querySelector('.sidebar-section-toggle');
+  if (toggle) {
+    toggle.disabled = sidebarSearchMode === 'favorite';
+    if (expand && !toggle.disabled && section.classList.contains('sidebar-section-collapsed')) toggle.click();
+  }
+}
+function setSidebarSearchMode(mode, { render = true, expand = true } = {}) {
+  if (!['all','plan','favorite'].includes(mode)) return;
+  const changed = sidebarSearchMode !== mode;
+  if (changed) {
+    ++sidebarPlanRequest; sidebarPlanLoading = false; sidebarPlanError = false;
+    sidebarSearchMode = mode; topicPage = 1;
+    closeSearchTargetMenu(); closeImportanceMenu();
+  }
+  updateSidebarSearchModeUi({expand});
+  if (!render) return;
+  if (mode === 'plan') {
+    if (!sidebarPlanSnapshot && changed) { sidebarPlanLoading = true; applyFilters(); }
+    else if (changed) applyFilters();
+    void refreshSidebarPlans();
+  } else if (changed) applyFilters();
+  if (changed && els.topicList) els.topicList.scrollTop = 0;
+}
+function setSidebarPlanDate(date) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return;
+  sidebarPlanDate = date;
+  document.getElementById('sidebarPlanDate').value = date;
+  topicPage = 1; applyFilters(); els.topicList.scrollTop = 0;
+}
+function moveSidebarPlanDate(delta) {
+  const day = new Date((sidebarPlanDate || sidebarTodayKey()) + 'T00:00:00Z');
+  if (!Number.isFinite(day.getTime())) return;
+  day.setUTCDate(day.getUTCDate() + delta);
+  setSidebarPlanDate(day.toISOString().slice(0,10));
+}
+function getSidebarPlanDay() {
+  const plan = sidebarPlanSnapshot?.plans.find(item => item.id === sidebarPlanId);
+  return plan?.days.find(day => day.date === sidebarPlanDate) || null;
+}
+function getSidebarSpecialTopics() {
+  if (sidebarSearchMode === 'plan') {
+    const byId = new Map(allTopics.map(topic => [topic.topicId, topic]));
+    return (getSidebarPlanDay()?.ids || []).map(id => byId.get(id)).filter(Boolean);
+  }
+  if (sidebarSearchMode === 'favorite') {
+    const relatedRank = window.PERelatedStudyOrder?.index(allTopics).rank;
+    return allTopics.filter(topic => getLearningState(topic.topicId).favorite)
+      .sort((a,b) => (Number(!isHomeTopic(a))-Number(!isHomeTopic(b))) || (relatedRank ? window.PERelatedStudyOrder.compare(relatedRank,a,b) : compareTopics(a,b)));
+  }
+  return [];
+}
+function sidebarSpecialResultsChanged() {
+  const next = getSidebarSpecialTopics();
+  return next.length !== filteredTopics.length || next.some((topic,index) => topic.topicId !== filteredTopics[index].topicId);
+}
+function updateSidebarPlanStatus() {
+  const status = document.getElementById('sidebarPlanStatus');
+  if (!status) return;
+  const day = getSidebarPlanDay();
+  if (sidebarPlanLoading && !sidebarPlanSnapshot) status.textContent = '학습계획 불러오는 중…';
+  else if (!sidebarPlanSnapshot && sidebarPlanError) status.textContent = '학습계획을 읽지 못했습니다. 학습계획 버튼을 다시 눌러 주세요.';
+  else if (!sidebarPlanSnapshot?.plans.length) status.textContent = '등록된 학습계획이 없습니다.';
+  else if (!day) status.textContent = '선택한 날짜에 계획된 토픽이 없습니다.';
+  else {
+    const found = new Set(allTopics.map(topic => topic.topicId));
+    const missing = day.ids.filter(id => !found.has(id)).length;
+    status.textContent = '계획 ' + day.ids.length.toLocaleString() + '개' +
+      (day.round ? ' · ' + day.round + '회독' : '') +
+      (missing ? ' · MASTER 미확인 ' + missing.toLocaleString() + '개' : '');
+  }
+  if (sidebarPlanSnapshot && sidebarPlanError) status.textContent += ' · 최신 계획 확인 실패 (저장 목록)';
+}
+async function refreshSidebarPlans() {
+  if (sidebarSearchMode !== 'plan') return;
+  const request = ++sidebarPlanRequest;
+  sidebarPlanLoading = true; sidebarPlanError = false;
+  updateSidebarPlanStatus();
+  try {
+    if (!window.StudyPlanner?.searchSnapshot) throw Error('학습계획 모듈을 불러오지 못했습니다.');
+    const snapshot = await window.StudyPlanner.searchSnapshot();
+    if (request !== sidebarPlanRequest || sidebarSearchMode !== 'plan') return;
+    sidebarPlanSnapshot = snapshot;
+    if (!snapshot.plans.some(plan => plan.id === sidebarPlanId))
+      sidebarPlanId = snapshot.plans.some(plan => plan.id === snapshot.active) ? snapshot.active : (snapshot.plans[0]?.id || '');
+    if (!sidebarPlanDate) sidebarPlanDate = sidebarTodayKey();
+    const select = document.getElementById('sidebarPlanSelect');
+    select.replaceChildren(...snapshot.plans.map(plan => {
+      const option = document.createElement('option');
+      option.value = plan.id; option.textContent = plan.name; return option;
+    }));
+    select.disabled = !snapshot.plans.length;
+    select.value = sidebarPlanId;
+    document.getElementById('sidebarPlanDate').value = sidebarPlanDate;
+  } catch(error) {
+    if (request !== sidebarPlanRequest || sidebarSearchMode !== 'plan') return;
+    sidebarPlanError = true;
+    console.warn('학습계획 검색 목록을 읽지 못했습니다.',error);
+  } finally {
+    if (request === sidebarPlanRequest && sidebarSearchMode === 'plan') {
+      sidebarPlanLoading = false; updateSidebarPlanStatus();
+      if (sidebarSpecialResultsChanged()) applyFilters();
+    }
+  }
+}
+function sidebarPlanProgressContext(topicId) {
+  if (sidebarSearchMode !== 'plan' || !getSidebarPlanDay()?.ids.includes(topicId)) return null;
+  return {planId:sidebarPlanId,date:sidebarPlanDate,topicId};
+}
+
 function applyFilters({ preserveCurrent = false } = {}) {
   window.peStudyNoteTTS?.onFilterChanged();
+  if (sidebarSearchMode === 'plan' || sidebarSearchMode === 'favorite') {
+    filteredTopics = getSidebarSpecialTopics();
+    if (sidebarSearchMode === 'plan') updateSidebarPlanStatus();
+  } else {
   const searchTerms = getSafeSearchTerms();
   const searchTargets = getSelectedSearchTargets();
   const target = els.studyTargetFilter.value;
@@ -6358,6 +6571,7 @@ function applyFilters({ preserveCurrent = false } = {}) {
     const targetTexts = searchTargets.map(fieldName => normalizeSearchText(topic[fieldName] || ''));
     return searchTerms.some(term => targetTexts.some(text => text.includes(term)));
   }).sort((a,b) => (Number(!isHomeTopic(a))-Number(!isHomeTopic(b))) || (relatedRank ? window.PERelatedStudyOrder.compare(relatedRank,a,b) : compareTopics(a,b)));
+  }
 
   if (!filteredTopics.length) {
     topicPage = 1;
@@ -6406,7 +6620,7 @@ function renderTopicList() {
   topicPage = Math.min(Math.max(1, topicPage), totalPages);
   const pageStart = (topicPage - 1) * topicPageSize;
   const rows = filteredTopics.slice(pageStart, pageStart + topicPageSize);
-  els.topicList.innerHTML = rows.map(topic => {
+  els.topicList.innerHTML = rows.map((topic,rowIndex) => {
     const active = topic.topicId === currentTopicId ? ' active' : '';
     const targetClass = topic.studyTarget === 'N' ? ' target-n' : '';
     const learningState = getLearningState(topic.topicId);
@@ -6415,7 +6629,7 @@ function renderTopicList() {
       ? '<span class="topic-learning-mark memorized">✓</span>'
       : (learningState.studyStatus === '미암기' ? '<span class="topic-learning-mark missed">↻</span>' : '');
     return `<button class="topic-item${active}" type="button" role="option" data-topic-id="${escapeHtml(topic.topicId)}" aria-selected="${topic.topicId === currentTopicId}">
-      <span class="topic-item-title">${favoriteMark}${statusMark}${favoriteMark || statusMark ? ' ' : ''}${escapeHtml(topic.topicName || '(토픽명 없음)')}</span>
+      <span class="topic-item-title">${sidebarSearchMode === 'plan' ? '<span class="plan-result-number">' + (pageStart + rowIndex + 1) + '.</span>' : ''}${favoriteMark}${statusMark}${favoriteMark || statusMark ? ' ' : ''}${escapeHtml(topic.topicName || '(토픽명 없음)')}</span>
       <span class="topic-item-meta">
         <span class="mini-badge">${escapeHtml(topic.topicId)}</span>
         <span class="mini-badge">${escapeHtml(topic.domain)}</span>
@@ -7365,8 +7579,11 @@ async function refreshLearningLocal({ render = true } = {}) {
   if (!render) return;
   renderCurrentLearningState();
   const previousListScrollTop = els.topicList.scrollTop;
-  renderTopicList();
-  els.topicList.scrollTop = previousListScrollTop;
+  if (sidebarSearchMode === 'favorite' && sidebarSpecialResultsChanged()) applyFilters();
+  else {
+    renderTopicList();
+    els.topicList.scrollTop = previousListScrollTop;
+  }
   if (!els.learningModal.classList.contains('hidden')) renderLearningDashboard();
   renderLearningSyncStatus();
 }
@@ -7390,7 +7607,7 @@ async function toggleFavorite() {
 }
 async function recordLearningResult(result) {
   if (!currentTopicId) return;
-  const id=currentTopicId,captured=window.StudyPlanner?.captureContext?.(currentTopicId);
+  const id=currentTopicId,captured=sidebarPlanProgressContext(currentTopicId)||window.StudyPlanner?.captureContext?.(currentTopicId);
   try {
     const next=await updateLearningState(id,state=>window.PELearningSyncV2.progressPatch(state,result));
     if(window.StudyPlanner){
@@ -7469,6 +7686,7 @@ function openLearningDashboard() {
 
 function closeLearningDashboard() {
   els.learningModal.classList.add('hidden');
+  if (sidebarSearchMode === 'plan') void refreshSidebarPlans();
 }
 
 function learningStatesForExistingTopics() {
@@ -7573,6 +7791,7 @@ function renderLearningDashboard() {
 function navigateToLearningTopic(topicId) {
   const topic = allTopics.find(item => item.topicId === topicId);
   if (!topic) return;
+  setSidebarSearchMode('all', {render:false, expand:false});
   setSearchInputText('');
   els.studyTargetFilter.value = topic.studyTarget === 'N' ? 'ALL' : 'Y';
   getImportanceChecks().forEach(check => { check.checked = true; });
@@ -7799,6 +8018,7 @@ function launchPlannerSync(queueAgain=true){
   }).finally(()=>{
     plannerSyncRun=null;
     renderLearningSyncStatus();
+    if (sidebarSearchMode === 'plan') void refreshSidebarPlans();
     if(plannerSyncAgain){plannerSyncAgain=false;launchPlannerSync();}
   });
   return plannerSyncRun;
@@ -15511,6 +15731,7 @@ async function applyServerTopicLocally(topic, { selectTopic = true } = {}) {
   if (selectTopic) {
     // 현재 필터에 신규/수정 토픽이 포함되지 않으면 학습대상을 전체로 풀어 해당 토픽을 보여준다.
     if (!filteredTopics.some(item => item.topicId === topic.topicId)) {
+      setSidebarSearchMode('all', {render:false, expand:false});
       els.studyTargetFilter.value = 'ALL';
       getImportanceChecks().forEach(check => { check.checked = true; });
       updateImportanceLabel();
@@ -16032,10 +16253,10 @@ if (typeof M6_DEV_ENABLED !== 'undefined' && M6_DEV_ENABLED) {
 }
 </script>
 <!-- Legacy cloud TTS is preserved in tts/natural-tts.js; not loaded by production. -->
-<script src="./tts/free-local/controller.js?v=20261202-4"></script>
+<script src="./tts/free-local/controller.js?v=20261205-continuous"></script>
 <script src="./learning-sync-v2.js?v=20261127-favorite-priority"></script>
 <script src="./study-planner-sync.js?v=20261204-related-order"></script>
-<script src="./study-planner.js?v=20261204-related-order"></script>
+<script src="./study-planner.js?v=20261205-search-modes"></script>
 <script src="./personal-note-cloud.js"></script>
 <script src="./personal-note.js"></script>
 <script src="./text-highlight-core.js?v=20261126-1"></script>
