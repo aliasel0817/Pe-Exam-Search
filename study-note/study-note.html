@@ -2406,6 +2406,8 @@ button { -webkit-tap-highlight-color: transparent; }
               <option value="30">30개씩</option>
               <option value="50">50개씩</option>
               <option value="100">100개씩</option>
+              <option value="200">200개씩</option>
+              <option value="300">300개씩</option>
             </select>
             <span id="topicPageRange" class="pager-range">0건</span>
           </div>
@@ -4673,7 +4675,7 @@ function compareTopics(a, b) {
 
 // Study Note application
 
-const APP_VERSION = '4.6.41-mobile-topic-menu';
+const APP_VERSION = '4.6.42-search-page-size';
 const HOME_TOPIC_ID = 'T0000';
 const QUESTION_LIST_URL = '../list.xlsx';
 const QUESTION_XLSX_LIBRARY_URL = 'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js';
@@ -4714,7 +4716,7 @@ let sidebarPlanSnapshot = null, sidebarPlanId = '', sidebarPlanDate = '';
 let sidebarPlanRequest = 0, sidebarPlanLoading = false, sidebarPlanError = false;
 let topicPage = 1;
 let topicPageSize = Number(localStorage.getItem(TOPIC_PAGE_SIZE_KEY)) || DEFAULT_TOPIC_PAGE_SIZE;
-if (![30, 50, 100].includes(topicPageSize)) topicPageSize = DEFAULT_TOPIC_PAGE_SIZE;
+if (![30, 50, 100, 200, 300].includes(topicPageSize)) topicPageSize = DEFAULT_TOPIC_PAGE_SIZE;
 let currentTopicId = null;
 let manageMode = 'edit';
 let pendingNewCategory = null;
@@ -5522,7 +5524,7 @@ function bindEvents() {
   });
   els.topicPageSize.addEventListener('change', () => {
     const nextSize = Number(els.topicPageSize.value);
-    if (![30, 50, 100].includes(nextSize)) return;
+    if (![30, 50, 100, 200, 300].includes(nextSize)) return;
     topicPageSize = nextSize;
     localStorage.setItem(TOPIC_PAGE_SIZE_KEY, String(topicPageSize));
     const currentIndex = currentTopicId ? filteredTopics.findIndex(topic => topic.topicId === currentTopicId) : -1;
