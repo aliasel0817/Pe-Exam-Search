@@ -77,32 +77,74 @@
  }
  let cached=null,signature='';
  function index(topics){
-  const key=topics.map(t=>[t.topicId,t.domainOrder,t.categoryCode,t.topicName,t.relatedTopics].join('\u001f')).join('\u001e');
+  const key=topics.map(t=>[t.topicId,t.domain,t.domainOrder,t.categoryCode,t.categoryName,t.topicName,t.relatedTopics].join('\u001f')).join('\u001e');
   if(cached&&key===signature)return cached;
   const ordered=groups(topics),rank=new Map(),groupFor=new Map();let i=0;
   for(const g of ordered)for(const t of g.topics){rank.set(t.topicId,i++);groupFor.set(t.topicId,g);}
   signature=key;return cached={groups:ordered,rank,groupFor};
  }
  function compare(rank,a,b){return (rank.get(a.topicId)??Infinity)-(rank.get(b.topicId)??Infinity)||baseCmp(a,b);}
- // Contiguous whole-group packing. Choose boundary nearest equal daily load.
- // Only split a group if it is itself larger than the day's target or there are too few groups.
- function allocate(days,idx,topics,labels){
+ // Keep the existing related-topic cluster order inside each category. A category
+ // boundary is a domain-switch boundary, not a request to exhaust that domain.
+ // Proportional service prevents small domains disappearing at the start of a round.
+ function mixedBlocks(idx,topics,labels){
+  const wanted=new Set(topics.map(t=>t.topicId)),domains=new Map(),seen=new Set();
+  if(wanted.size!==topics.length)throw Error('Duplicate requested topic');
+  for(const g of idx.groups){
+   const members=g.topics.filter(t=>wanted.has(t.topicId));
+   if(!members.length)continue;
+   const domain=str(members[0].domain)||cat(members[0]).split('-')[0]||'ETC';
+   if(members.some(t=>(str(t.domain)||cat(t).split('-')[0]||'ETC')!==domain))throw Error('Mixed domains in related group');
+   if(!domains.has(domain))domains.set(domain,{key:domain,total:0,used:0,categories:[],pos:0});
+   const d=domains.get(domain);
+   let category=d.categories[d.categories.length-1];
+   if(!category||category.code!==g.category){category={code:g.category,blocks:[],size:0};d.categories.push(category);}
+   const ids=members.map(t=>t.topicId);
+   for(const id of ids){if(seen.has(id))throw Error('Duplicate related group topic');seen.add(id);}
+   category.blocks.push({code:g.code,label:g.label,ids});category.size+=ids.length;d.total+=ids.length;
+  }
+  if(seen.size!==wanted.size)throw Error('연관 그룹 누락');
+  const queue=[];let last=null;
+  while(true){
+   const available=[...domains.values()].filter(d=>d.pos<d.categories.length);
+   if(!available.length)break;
+   const choices=available.length>1?available.filter(d=>d.key!==last):available;
+   choices.sort((a,b)=>(a.used+a.categories[a.pos].size/2)/a.total-(b.used+b.categories[b.pos].size/2)/b.total||cmp(a.key,b.key));
+   const d=choices[0],category=d.categories[d.pos++];
+   for(const b of category.blocks){
+    // Existing, preserved schedule labels may occupy the old group code. Never
+    // overwrite such a label; use a deterministic alternate only on conflict.
+    let code=b.code,serial=0;
+    while(Object.prototype.hasOwnProperty.call(labels,code)&&labels[code]!==b.label){
+     const tail='-M'+(++serial);code=b.code.slice(0,32-tail.length)+tail;
+    }
+    labels[code]=b.label;queue.push({code,ids:b.ids,domain:d.key,category:category.code});
+   }
+   d.used+=category.size;last=d.key;
+  }
+  return queue;
+ }
+ // Existing plans supply their original daily counts. New plans use the same
+ // mixed category queue with an equal daily target. Cut only at a date boundary.
+ function allocate(days,idx,topics,labels,dailyCounts){
   if(!days.length){if(topics.length)throw Error('학습일이 없습니다.');return;}
-  const wanted=new Set(topics.map(t=>t.topicId)), blocks=[];
-  for(const g of idx.groups){const ids=g.topics.map(t=>t.topicId).filter(id=>wanted.has(id));if(ids.length){labels[g.code]=g.label;blocks.push({code:g.code,ids});}}
-  if(blocks.reduce((s,b)=>s+b.ids.length,0)!==wanted.size)throw Error('연관 그룹 누락');
-  const target=Math.max(1,Math.ceil(wanted.size/days.length)), queue=[];
-  for(const b of blocks){for(let i=0;i<b.ids.length;i+=target)queue.push({code:b.code,ids:b.ids.slice(i,i+target)});}
-  let remain=wanted.size, pos=0;
+  const total=topics.length;
+  const counts=dailyCounts??days.map((_,i)=>Math.floor((i+1)*total/days.length)-Math.floor(i*total/days.length));
+  if(counts.length!==days.length||counts.some(x=>!Number.isInteger(x)||x<0)||counts.reduce((a,b)=>a+b,0)!==total)throw Error('Invalid daily topic counts');
+  const queue=mixedBlocks(idx,topics,labels);
+  let pos=0,offset=0,assigned=0;
   for(let i=0;i<days.length;i++){
-   const d=days[i], left=days.length-i, goal=remain/left;d.ids=[];d.groups=[];
-   while(pos<queue.length){
-    const b=queue[pos], size=d.ids.length;
-    if(left>1&&size&&(queue.length-pos<=left-1||Math.abs(size-goal)<=Math.abs(size+b.ids.length-goal)))break;
-    d.ids.push(...b.ids);d.groups.push(...b.ids.map(()=>b.code));pos++;remain-=b.ids.length;
+   const day=days[i];day.ids=[];day.groups=[];
+   let remaining=counts[i];
+   while(remaining){
+    const b=queue[pos];if(!b)throw Error('학습 토픽 배정 누락');
+    const ids=b.ids.slice(offset,offset+remaining);
+    day.ids.push(...ids);day.groups.push(...ids.map(()=>b.code));
+    remaining-=ids.length;assigned+=ids.length;offset+=ids.length;
+    if(offset===b.ids.length){pos++;offset=0;}
    }
   }
-  if(pos!==queue.length||remain!==0)throw Error('학습 토픽 배정 누락');
+  if(pos!==queue.length||offset!==0||assigned!==total)throw Error('학습 토픽 배정 누락');
  }
  return {index,compare,allocate};
 });

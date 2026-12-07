@@ -424,8 +424,9 @@ const APPROVED_REVISION_2=Object.freeze({
  revision:2
 });
 const APPROVED_RELATED_REVISION=Object.freeze({planId:"auto-mwykmu93-9r0ygc",from:"9c39b571a697bef02092222391fd2cbd8d0f419e3d1d71c28be3e93e871d0037",froms:Object.freeze(["33f8ab2d62388f52a4d1a3598526dd773a23a18368754b320b0a0203de6683df","68800515ab3a6e72fe482807ab8b3ff498f996bb5f66560df0f7d8ef9bbe129b","9c39b571a697bef02092222391fd2cbd8d0f419e3d1d71c28be3e93e871d0037"]),to:"a7594dfcd45acec17e8aec72aedb2a5b80e162e9b00ce52278004d4f91fd9632",revision:4});
+const APPROVED_DOMAIN_MIX_REVISION=Object.freeze({planId:"auto-mwykmu93-9r0ygc",from:"a7594dfcd45acec17e8aec72aedb2a5b80e162e9b00ce52278004d4f91fd9632",froms:Object.freeze(["33f8ab2d62388f52a4d1a3598526dd773a23a18368754b320b0a0203de6683df","68800515ab3a6e72fe482807ab8b3ff498f996bb5f66560df0f7d8ef9bbe129b","9c39b571a697bef02092222391fd2cbd8d0f419e3d1d71c28be3e93e871d0037","a7594dfcd45acec17e8aec72aedb2a5b80e162e9b00ce52278004d4f91fd9632"]),to:"3990872deb94ee133d3f58d1c38495c68c10c6b5bcc3003c5d6bdef54461d523",revision:5});
 function approvedReplacement(summary){
- const p=testEnabled()?root.PE_PLANNER_TEST_APPROVED_REVISION:[APPROVED_RELATED_REVISION,APPROVED_REVISION_2].find(x=>x.revision===summary?.activeRevision&&x.to===summary.activeHash&&(!x.planId||x.planId===summary.planId));
+ const p=testEnabled()?root.PE_PLANNER_TEST_APPROVED_REVISION:[APPROVED_DOMAIN_MIX_REVISION,APPROVED_RELATED_REVISION,APPROVED_REVISION_2].find(x=>x.revision===summary?.activeRevision&&x.to===summary.activeHash&&(!x.planId||x.planId===summary.planId));
  return p&&activeSummary(summary)&&p.revision===summary.activeRevision&&summary.activeHash===p.to&&(!p.planId||p.planId===summary.planId)&&
   /^[a-f0-9]{64}$/.test(p.from)&&/^[a-f0-9]{64}$/.test(p.to)&&p.from!==p.to&&(!p.froms||p.froms.every(h=>/^[a-f0-9]{64}$/.test(h)&&h!==p.to))?p:null;
 }
