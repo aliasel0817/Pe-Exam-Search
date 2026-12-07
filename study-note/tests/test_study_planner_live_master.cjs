@@ -49,3 +49,38 @@ assert.equal(api.plannerCreateAutoPlan({...options,scope:'selected',selected:'T4
 assert.throws(()=>api.plannerCreateAutoPlan({...options,scope:'selected',selected:'T9999'},master),/MASTER에 없는/);
 assert.throws(()=>api.plannerExtendPlan(base,[master[1]],'2027-01-26',master),/5일 미만/);
 console.log('PASS planner MASTER-based extension, five-pass coverage, no overwrite, dates, auto-plan and validation');
+
+ // Mixed-category scheduler regression: retain category/related-group adjacency,
+ // exact capacities and all topics while never moving to another category of the
+ // same domain while a different domain remains available.
+ {
+ const core=globalThis.PERelatedStudyOrder;
+ const mixed=[];let next=100;
+ for(const domain of ['MG','SW','NW'])for(let c=1;c<=3;c++)for(let j=0;j<4;j++){
+   mixed.push({topicId:'T'+String(next++).padStart(4,'0'),domain,domainOrder:['MG','SW','NW'].indexOf(domain)+1,categoryCode:domain+'-0'+c,categoryName:domain+'-0'+c,topicName:domain+' family '+c+(j?' '+['','개념','구성도','특징'][j]:''),studyTarget:'Y'});
+ }
+ const index=core.index(mixed),byId=new Map(mixed.map(t=>[t.topicId,t]));
+ const days=[{}, {}, {}],labels={};
+ core.allocate(days,index,mixed,labels,[11,13,12]);
+ assert.deepEqual(days.map(d=>d.ids.length),[11,13,12]);
+ const ids=days.flatMap(d=>d.ids);
+ assert.deepEqual(ids.slice().sort(),mixed.map(t=>t.topicId).sort());
+ const categoryRuns=[];
+ for(const id of ids){const t=byId.get(id);if(categoryRuns.at(-1)?.category!==t.categoryCode)categoryRuns.push({category:t.categoryCode,domain:t.domain});}
+ assert.equal(categoryRuns.length,9);
+ for(let i=1;i<categoryRuns.length;i++)assert.notEqual(categoryRuns[i].domain,categoryRuns[i-1].domain);
+ assert(days.every(d=>new Set(d.ids.map(id=>byId.get(id).domain)).size>=2));
+ const allEntries=ids.map(id=>byId.get(id)),preserved={};
+ const g=index.groupFor.get(ids[0]);preserved[g.code]='preserved earlier label';
+ const one=[{}];core.allocate(one,index,allEntries,preserved,[36]);
+ assert.equal(preserved[g.code],'preserved earlier label');
+ assert.notEqual(one[0].groups[0],g.code);
+ const generated=api.plannerCreateAutoPlan({name:'mixed new',start:'2027-02-01',end:'2027-02-12',rounds:3,scope:'target'},mixed);
+ for(let r=1;r<=3;r++){
+   const d=generated.days.filter(x=>x.round===r);
+   assert.deepEqual(d.flatMap(x=>x.ids).sort(),mixed.map(t=>t.topicId).sort());
+   assert(d.filter(x=>x.ids.length>=8).every(x=>new Set(x.ids.map(id=>byId.get(id).domain)).size>=2));
+ }
+ assert.throws(()=>core.allocate([{}],index,mixed,{},[35]),/Invalid daily topic counts/);
+ console.log('PASS category boundary domain mixing, exact capacity, protected labels and new-plan round coverage');
+ }
