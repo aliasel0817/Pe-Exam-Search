@@ -2269,6 +2269,27 @@ button { -webkit-tap-highlight-color: transparent; }
   text-decoration:underline;text-underline-offset:2px;
 }
 /* R10_NAV_NOTICE_CSS_END */
+/* Compact search filters: presentation only; preserve dropdown controls. */
+#sidebarAllFilters .compact-search-filters {
+  display: grid;
+  grid-template-columns: minmax(0, 1.12fr) minmax(0, .88fr) minmax(0, 1fr);
+  gap: 6px;
+  align-items: start;
+}
+#sidebarAllFilters .compact-search-filters > div { min-width: 0; }
+#sidebarAllFilters .compact-search-filters .field-label { white-space: nowrap; }
+#sidebarAllFilters .compact-search-filters .field,
+#sidebarAllFilters .compact-search-filters .search-target-button {
+  width: 100%; min-width: 0; height: 36px; min-height: 36px;
+  padding: 0 6px; font-size: .82rem;
+}
+#sidebarAllFilters .compact-search-filters .search-target-button { gap: 3px; }
+#sidebarAllFilters .compact-search-filters .search-target-button .arrow { flex-shrink: 0; font-size: .65rem; }
+#searchTargetLabel, #importanceLabel { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#sidebarAllFilters .compact-search-filters .search-target-menu { min-width: 124px; right: auto; }
+#sidebarAllFilters .compact-search-filters #importanceMenu { left: auto; right: 0; }
+#sidebarAllFilters .compact-search-filters .search-target-option { white-space: nowrap; }
+
 </style>
 </head>
 <body>
@@ -2316,6 +2337,8 @@ button { -webkit-tap-highlight-color: transparent; }
           <div id="searchInput" class="field topic-search-editor" role="searchbox" aria-labelledby="searchInputLabel" aria-multiline="false" aria-placeholder="예: 검색어1;검색어2" data-placeholder="예: 검색어1;검색어2" data-empty="true" contenteditable="plaintext-only" spellcheck="false" tabindex="0"></div>
           <p class="search-help">여러 검색어는 세미콜론(;)으로 구분하면 OR 조건으로 조회합니다.</p>
 
+          <div class="compact-search-filters">
+            <div>
           <label class="field-label" for="searchTargetButton">검색대상</label>
           <div id="searchTargetSelect" class="search-target-select">
             <button id="searchTargetButton" class="search-target-button" type="button" aria-haspopup="true" aria-expanded="false">
@@ -2330,7 +2353,7 @@ button { -webkit-tap-highlight-color: transparent; }
             </div>
           </div>
 
-          <div class="filter-grid">
+            </div>
             <div>
               <label class="field-label" for="studyTargetFilter">학습대상</label>
               <select id="studyTargetFilter" class="field">
@@ -4675,7 +4698,7 @@ function compareTopics(a, b) {
 
 // Study Note application
 
-const APP_VERSION = '4.6.43-domain-mix';
+const APP_VERSION = '4.6.44-compact-filters';
 const HOME_TOPIC_ID = 'T0000';
 const QUESTION_LIST_URL = '../list.xlsx';
 const QUESTION_XLSX_LIBRARY_URL = 'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js';
